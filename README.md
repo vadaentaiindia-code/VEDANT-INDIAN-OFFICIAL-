@@ -1,154 +1,124 @@
 # VEDANT AI
 
-A voice-first AI assistant for Android, built with Flutter. Speak in Hindi, English or Hinglish, and VEDANT AI answers, calls your contacts, opens apps, plays YouTube, drafts and sends WhatsApp messages, and controls timers and alarms.
+A voice-first AI assistant for Android, built with Flutter. Talk to it in Hindi, English or Hinglish to get answers, call contacts, open apps, send WhatsApp messages and control your phone.
 
-> Status: actively developed. APKs are built automatically with GitHub Actions.
-
----
+> **Status:** in active development.
 
 ## Features
 
-**Voice interaction**
-- Talk to the assistant using the mic button or wake words: "Jarvis", "Friday" or "Vedant" (Hindi spellings also recognised).
-- Hands-free mode that keeps listening after each reply.
-- Multiple agent personas, each with its own voice, speech rate and pitch.
-- Gemini-powered answers for open-ended questions.
+**Assistant**
+- Chat and voice conversations powered by the Google Gemini API
+- Wake words ("Jarvis", "Friday", "Vedant") and hands-free mode
+- Six personas: Vedant, Jarvis, Friday, Vision, Ultron and Karen
+- Voice Studio to choose the phone voice, pitch and speed for Jarvis and Friday
+- Smart Memory: save and remove things you want the assistant to remember
 
-**Phone and app control**
-- Call by contact name, with Hindi transliteration, fuzzy matching and a dialer fallback when the match is ambiguous.
-- Open YouTube, WhatsApp, Instagram and Facebook by voice.
-- Play songs and videos by searching YouTube.
-- Set timers and alarms.
-- Media playback control through a notification listener.
+**Phone control**
+- Call by contact name, with Hindi transliteration and fuzzy matching
+- Send WhatsApp messages, with spoken confirmation first
+- Set alarms and timers
+- Control torch, volume and media playback
+- Open apps and system settings
 
-**WhatsApp messaging with voice confirmation**
-- Say: "Ravi ko WhatsApp par message bhejo main aa raha hoon".
-- The assistant reads the message back and waits for "haan" (yes) or "cancel".
-- On confirmation, the chat opens with the text pre-filled.
-- Optional: with the Accessibility service enabled, the Send button is pressed automatically. Without it, you tap Send yourself.
+**Tools**
+- Camera Vision: ask questions about a photo
+- App Builder and Website Builder, with live website preview
+- Chat history with search
 
-**Other screens**
-- Chat history with search, delete confirmation and long-press copy.
-- Camera Vision (photo questions with Gemini).
-- Messages card for SMS, WhatsApp and Instagram shortcuts.
+Some personas and tools sit behind a premium screen. It currently unlocks for free for testing; no payment is integrated.
 
 ## Example commands
 
-| You say | What happens |
+| Say | Result |
 |---|---|
-| "Ravi ko call karo" | Calls the best-matching contact |
-| "YouTube par Arijit Singh ke gaane chalao" | Opens YouTube search results |
-| "WhatsApp kholo" | Opens WhatsApp |
-| "Ravi ko WhatsApp par message bhejo main aa raha hoon" | Reads it back, then opens the chat after "haan" |
-| "Accessibility kholo" | Opens Android Accessibility settings |
+| `Ravi ko call karo` | Calls the matching contact |
+| `Ravi ko WhatsApp par message bhejo main aa raha hoon` | Reads the message back, then waits for "haan" or "cancel" |
+| `YouTube par Arijit Singh ke gaane chalao` | Opens YouTube search results |
+| `10 minute baad alarm lagao` | Sets an alarm 10 minutes from now |
+| `Torch on karo` | Turns on the flashlight |
+| `Gaana pause karo` | Pauses media playback |
+| `Yaad rakho mujhe chai pasand hai` | Saves a memory |
 
-## Tech stack
+## Getting started
 
-- Flutter (Android only)
-- Dart packages: `shared_preferences`, `flutter_contacts`, `flutter_phone_direct_caller`, `android_intent_plus`, `url_launcher`, `flutter_media_controller`
-- Google Gemini API for chat and vision
-- Kotlin `AccessibilityService` for the optional auto-send feature
-- GitHub Actions for CI builds
+### Build with GitHub Actions (recommended)
+
+1. Push to the `main` branch, or run the **Build APK** workflow from the **Actions** tab.
+2. Open the finished run and download the `jarvis-apk-<run number>` artifact.
+3. Unzip it and install `app-release.apk`.
+4. In the app, open **Settings → Gemini API key** and paste your key.
+
+The key is stored on the device and is not built into the APK.
+
+### Optional: consistent signing key
+
+Without a fixed key, a new APK may not install over an older one. To fix this, add a repository secret named `DEBUG_KEYSTORE_B64` containing a Base64-encoded Android debug keystore. This key is for testing only, not for store releases.
+
+### Local development
+
+Requires Flutter (stable) and Java 17.
+
+```bash
+flutter create --platforms=android --project-name jarvis_app .
+flutter pub get
+flutter run
+```
+
+The permissions and native Android services are added by the CI workflow. A local build needs the same changes from `.github/workflows/build.yml`.
 
 ## Project structure
 
 ```
 lib/
-  main.dart
-  models/
-    voice_profiles.dart
-  screens/
-    history_screen.dart
-    messages_screen.dart
-    tools_screen.dart
-    vision_screen.dart
-    media_control_screen.dart
-  services/
-    clock_service.dart
-    command_service.dart
-    phone_service.dart
-    social_service.dart
-    voice_service.dart
-    accessibility_bridge.dart
-  state/
-    assistant_state.dart
-    chat_state.dart
+├── main.dart        App entry point
+├── app_shell.dart   Navigation shell
+├── theme.dart       Colours and text styles
+├── models/          Messages, personas, voice profiles
+├── screens/         App screens
+├── services/        Gemini, speech, commands, phone control
+├── state/           App state
+└── widgets/         Shared UI components
 .github/workflows/
-  build.yml          # builds the release APK
+└── build.yml        Builds the release APK
 ```
 
-The `android/` folder is generated during the CI build with `flutter create`, then patched with permissions, the notification listener and the Accessibility service.
-
-## Getting started
-
-**Requirements**
-- Flutter (stable channel)
-- Java 17
-- A Google Gemini API key
-
-**Build locally**
-
-```bash
-flutter pub get
-flutter create --platforms=android --project-name jarvis_app .
-flutter build apk --release --dart-define=GEMINI_API_KEY=YOUR_KEY
-```
-
-The local `android/` folder needs the same manifest changes as the CI workflow. For a repeatable build, use GitHub Actions.
-
-**Build with GitHub Actions**
-
-1. Open the repository **Settings → Secrets and variables → Actions**.
-2. Add a secret named `GEMINI_API_KEY`.
-3. Push to `main`, or run the **Build APK** workflow manually.
-4. Download the APK from the run's **Artifacts** section.
+The `android/` folder is generated during the CI build.
 
 ## Permissions
 
-| Permission | Why it is needed |
+| Permission | Used for |
 |---|---|
+| Internet | Gemini requests |
 | Microphone | Voice commands and wake words |
 | Contacts | Calling and messaging by name |
-| Phone | Placing calls directly |
+| Phone | Placing calls |
 | Camera | Camera Vision |
-| Notifications | Media control |
-| Alarm | Setting alarms and timers |
+| Bluetooth | Bluetooth features |
+| Alarm | Alarms and timers |
+| Notifications and notification access | Media control |
 | Accessibility (optional) | Pressing WhatsApp's Send button after you confirm |
 
-## Enabling auto-send (optional)
+### Enabling auto-send
 
-1. Install the APK and say "Accessibility kholo".
-2. Turn on **VEDANT AI** in Accessibility settings.
-3. If the toggle is greyed out, open **Settings → Apps → VEDANT AI → ⋮ → Allow restricted settings**, then try again.
-
-The service is limited to WhatsApp (`com.whatsapp`, `com.whatsapp.w4b`). It only presses the Send button, and only after you confirm by voice.
+Say `Accessibility kholo` and turn on **VEDANT AI**. If the switch is greyed out, go to **Settings → Apps → VEDANT AI → ⋮ → Allow restricted settings** and try again. Without this, you tap Send yourself.
 
 ## Privacy
 
-- Voice is processed by the device's speech recogniser and the configured Gemini API. Do not commit your API key.
-- Contacts are read on the device to find a phone number, and are not uploaded by the app.
-- The Accessibility service does not read or store messages.
+- Chat messages, saved memories and photos you ask about are sent to the Google Gemini API. Text may also be sent there to generate speech.
+- Speech recognition is handled by the phone's speech service.
+- Contacts are searched on the device to find a number.
+- The Accessibility service is limited to WhatsApp and is used only to press Send.
+- Never commit your API key to the repository.
 
 ## Known limitations
 
-- Wake-word listening stops when the app goes to the background.
-- Auto-send depends on WhatsApp's screen layout and may need updates after WhatsApp changes.
-- Commenting and replying on social apps is not supported yet.
-
-## Roadmap
-
-- Background listening with a microphone foreground service
-- Reminders by voice
-- SMS sending with voice confirmation
-- Startup splash animation
-
-## Contributing
-
-Issues and pull requests are welcome. Please describe the command you spoke, what the app did, and what you expected.
+- Wake words do not work while the app is in the background.
+- Auto-send may stop working if WhatsApp changes its layout.
+- Commenting and replying on social apps is not supported.
 
 ## License
 
-Add your license here (for example MIT).
+No license has been specified yet. All rights are reserved by the author.
 
 ## Author
 
