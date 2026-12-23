@@ -255,6 +255,20 @@ jobs:
 
       - run: flutter pub get
 
+      # assets/icon.png se app ka icon banao
+      - name: App icon lagao
+        continue-on-error: true
+        run: |
+          cat > icons.yaml <<'EOF'
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "assets/icon.png"
+            adaptive_icon_background: "#070A1F"
+            adaptive_icon_foreground: "assets/icon.png"
+          EOF
+          dart run flutter_launcher_icons -f icons.yaml
+
       - name: APK build (3 koshishein)
         run: |
           for i in 1 2 3; do
