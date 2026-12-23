@@ -1,0 +1,240 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/agents.dart';
+import '../models/message.dart';
+import '../services/error_text.dart';
+import '../services/gemini_service.dart';
+
+class ChatState extends ChangeNotifier {
+  final _gemini = GeminiService();
+
+  List<ChatMessage> messages = [];
+  List<ChatSession> sessions = [];
+  List<String> memories = [];
+  bool loading = false;
+  bool premium = false;
+  int replyStyle = 0;
+  String locale = 'hi_IN';
+  Agent agent = kAgents.first;
+
+  final Map<String, double> _vr = {};
+  final Map<String, double> _vp = {};
+
+  double get rate => _vr[agent.id] ?? agent.rate;
+  double get pitch => _vp[agent.id] ?? agent.pitch;
+
+  ChatState() {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      memories = p.getStringList('mem') ?? [];
+      premium = p.getBool('premium') ?? false;
+      replyStyle = p.getInt('replyStyle') ?? 0;
+      locale = p.getString('locale') ?? 'hi_IN';
+      final aid = p.getString('agent');
+      agent = kAgents.firstWhere((a) => a.id == aid, orElse: () => kAgents.first);
+      final raw = p.getString('sessions');
+      if (raw != null) {
+        sessions = (jsonDecode(raw) as List)
+            .map((e) => ChatSession.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+      final cur = p.getString('current');
+      if (cur != null) {
+        messages = ChatSession.fromJson(
+                Map<String, dynamic>.from(jsonDecode(cur)))
+            .messages;
+      }
+      final v = p.getString('voice');
+      if (v != null) {
+        final m = Map<String, dynamic>.from(jsonDecode(v));
+        m.forEach((k, val) {
+          _vr[k] = (val[0] as num).toDouble();
+          _vp[k] = (val[1] as num).toDouble();
+        });
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> _save() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setStringList('mem', memories);
+      await p.setBool('premium', premium);
+      await p.setInt('replyStyle', replyStyle);
+      await p.setString('locale', locale);
+      await p.setString('agent', agent.id);
+      await p.setString(
+          'sessions', jsonEncode(sessions.map((s) => s.toJson()).toList()));
+      await p.setString(
+          'current',
+          jsonEncode(ChatSession(
+            title: 'current',
+            agentId: agent.id,
+            messages: List.of(messages),
+          ).toJson()));
+      final v = <String, List<double>>{};
+      for (final k in _vr.keys) {
+        v[k] = [_vr[k]!, _vp[k] ?? 1.0];
+      }
+      await p.setString('voice', jsonEncode(v));
+    } catch (_) {}
+  }
+
+  void setAgent(Agent a) {
+    agent = a;
+    _save();
+    notifyListeners();
+  }
+
+  void setPremium(bool v) {
+    premium = v;
+    _save();
+    notifyListeners();
+  }
+
+  void setReplyStyle(int v) {
+    replyStyle = v;
+    _save();
+    notifyListeners();
+  }
+
+  void setLocale(String v) {
+    locale = v;
+    _save();
+    notifyListeners();
+  }
+
+  void setVoice(double r, double p) {
+    _vr[agent.id] = r;
+    _vp[agent.id] = p;
+    _save();
+    notifyListeners();
+  }
+
+  void newChat() {
+    if (loading) return;
+    if (messages.isNotEmpty) {
+      final first = messages.firstWhere((m) => m.isUser,
+          orElse: () => messages.first);
+      sessions.insert(
+        0,
+        ChatSession(
+          title: first.text,
+          agentId: agent.id,
+          messages: List.of(messages),
+        ),
+      );
+      if (sessions.length > 50) sessions.removeLast();
+    }
+    messages = [];
+    _save();
+    notifyListeners();
+  }
+
+  void deleteSession(ChatSession s) {
+    sessions.remove(s);
+    _save();
+    notifyListeners();
+  }
+
+  void addMemory(String t) {
+    final v = t.trim();
+    if (v.isEmpty || memories.contains(v)) return;
+    memories.insert(0, v);
+    if (memories.length > 60) memories.removeLast();
+    _save();
+    notifyListeners();
+  }
+
+  void removeMemory(String t) {
+    memories.remove(t);
+    _save();
+    notifyListeners();
+  }
+
+  void forgetMemory(String q) {
+    final key = q.trim().toLowerCase();
+    if (key.isEmpty) return;
+    memories.removeWhere((m) => m.toLowerCase().contains(key));
+    _save();
+    notifyListeners();
+  }
+
+  void clearMemory() {
+    memories.clear();
+    _save();
+    notifyListeners();
+  }
+
+  String _prompt() {
+    const lens = [
+      'Keep replies very short (1-2 sentences), ideal for voice.',
+      'Keep replies concise.',
+      'Give detailed, well-structured replies.',
+    ];
+    final mem = memories.isEmpty
+        ? ''
+        : '\nKnown facts about the user: ${memories.join('; ')}.';
+    return '${agent.prompt}\n${lens[replyStyle]}\n'
+        'Reply in the same language the user used (Hindi, English or Hinglish).$mem';
+  }
+
+  static final _rememberRe = RegExp(
+      r'(yaad rakh(?:o|na)?|yaad kar ?lo|remember(?: that)?|याद रख(?:ो|ना)?|याद कर ?लो)(?:\s+(?:that|ki|कि))?\s+(?<m>.+)$',
+      caseSensitive: false,
+      dotAll: true);
+
+  static final _forgetRe = RegExp(
+      r'(bhool ja(?:o|na)?|bhul ja(?:o|na)?|forget(?: that)?|भूल जा(?:ओ|ना)?)(?:\s+(?:that|ki|कि))?\s+(?<m>.+)$',
+      caseSensitive: false,
+      dotAll: true);
+  
+    void addLocal(String userText, String replyText) {
+    final u = userText.trim();
+    if (u.isEmpty) return;
+    messages.add(ChatMessage(u, isUser: true));
+    messages.add(ChatMessage(replyText, isUser: false));
+    _save();
+    notifyListeners();
+  }
+
+  Future<String> sendMessage(String text) async {
+    final t = text.trim();
+    if (t.isEmpty || loading) return '';
+    messages.add(ChatMessage(t, isUser: true));
+
+    final mem = _rememberRe.firstMatch(t);
+    if (mem != null) addMemory(mem.namedGroup('m')!);
+
+    final fg = _forgetRe.firstMatch(t);
+    if (fg != null) forgetMemory(fg.namedGroup('m')!);
+
+    loading = true;
+    _save();
+    notifyListeners();
+
+    final recent =
+        messages.length > 20 ? messages.sublist(messages.length - 20) : messages;
+    final history = recent
+        .map((m) => {'role': m.isUser ? 'user' : 'model', 'text': m.text})
+        .toList();
+
+    String reply;
+    try {
+      reply = await _gemini.send(history: history, systemPrompt: _prompt());
+    } catch (e) {
+      reply = friendlyError(e);
+    }
+    messages.add(ChatMessage(reply, isUser: false));
+    loading = false;
+    _save();
+    notifyListeners();
+    return reply;
+  }
+}
