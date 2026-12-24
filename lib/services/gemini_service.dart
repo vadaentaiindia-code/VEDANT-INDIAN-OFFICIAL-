@@ -18,6 +18,9 @@ class GeminiService {
   /// Pichli request fail hui ya nahi.
   bool failed = false;
 
+  /// AI ne jo phone actions maange (function calls).
+  List<Map<String, dynamic>> calls = [];
+
   static String? _good;
   static String get current => _good ?? model;
 
@@ -26,6 +29,7 @@ class GeminiService {
 
   Future<String> _post(Map<String, dynamic> body, int timeoutSec) async {
     failed = true;
+    calls = [];
     if (ApiKey.value.isEmpty) {
       return 'API key set nahi hai. Settings me Gemini API key daalo.';
     }
@@ -72,7 +76,12 @@ class GeminiService {
             .map((p) => (p['text'] ?? '').toString())
             .join('')
             .trim();
-        if (text.isEmpty) {
+        calls = [
+          for (final p in parts)
+            if (p['functionCall'] != null)
+              Map<String, dynamic>.from(p['functionCall'] as Map)
+        ];
+        if (text.isEmpty && calls.isEmpty) {
           lastError = 'Jawab khaali aaya.';
           continue;
         }
@@ -89,9 +98,14 @@ class GeminiService {
   Future<String> send({
     required List<Map<String, String>> history,
     required String systemPrompt,
+    List<Map<String, dynamic>>? tools,
     int timeoutSec = 30,
   }) {
     return _post({
+      if (tools != null)
+        'tools': [
+          {'functionDeclarations': tools}
+        ],
       'system_instruction': {
         'parts': [
           {'text': systemPrompt}
