@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/message.dart';
+import '../services/agent_service.dart';
+import '../services/clock_service.dart';
 import '../services/error_text.dart';
 import '../services/gemini_service.dart';
 
@@ -204,7 +206,11 @@ class ChatState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String> sendMessage(String text) async {
+  /// Pichle jawab me AI ne jo phone action maanga (voice agent).
+  ClockCmd? action;
+
+  Future<String> sendMessage(String text, {bool useTools = false}) async {
+    action = null;
     final t = text.trim();
     if (t.isEmpty || loading) return '';
     messages.add(ChatMessage(t, isUser: true));
@@ -227,7 +233,16 @@ class ChatState extends ChangeNotifier {
 
     String reply;
     try {
-      reply = await _gemini.send(history: history, systemPrompt: _prompt());
+      reply = await _gemini.send(
+        history: history,
+        systemPrompt:
+            useTools ? '${_prompt()}\n${AgentService.rules()}' : _prompt(),
+        tools: useTools ? AgentService.tools : null,
+      );
+      if (useTools && !_gemini.failed && _gemini.calls.isNotEmpty) {
+        action = AgentService.build(_gemini.calls);
+        reply = action!.reply;
+      }
     } catch (e) {
       reply = friendlyError(e);
     }
