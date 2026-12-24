@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/voice_profiles.dart';
+import '../services/agent_service.dart';
 import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/phone_service.dart';
@@ -325,6 +326,30 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await stop();
   }
 
+  Future<void> _runCommand(dynamic cmd) async {
+    final String cmdReply = cmd.reply as String;
+    orb = OrbState.speaking;
+    transcript = cmdReply;
+    notifyListeners();
+    await _say(cmdReply);
+    if (_cancelled) return;
+    if (SocialService.needsConfirm(cmdReply)) {
+      _pending = cmd;
+      await _listen();
+      return;
+    }
+    try {
+      await cmd.run();
+    } catch (_) {
+      const msg = 'Ye command abhi nahi chal payi.';
+      transcript = msg;
+      orb = OrbState.speaking;
+      notifyListeners();
+      await _say(msg);
+    }
+    await stop();
+  }
+
   Future<void> _handleFinal(String text) async {
     if (_cancelled) return;
     final t = text.trim();
@@ -345,41 +370,29 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     orb = OrbState.thinking;
     notifyListeners();
 
-    final dynamic cmd = ClockService.parse(t) ??
-        SocialService.parse(t) ??
-        PhoneService.parse(t) ??
-        CommandService.parse(t, hindi: chat.locale == 'hi_IN');
+    // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
+    final dynamic cmd = AgentService.isCompound(t)
+        ? null
+        : ClockService.parse(t) ??
+            SocialService.parse(t) ??
+            PhoneService.parse(t) ??
+            CommandService.parse(t, hindi: chat.locale == 'hi_IN');
 
     if (cmd != null) {
-      final String cmdReply = cmd.reply as String;
-      chat.addLocal(t, cmdReply);
-      orb = OrbState.speaking;
-      transcript = cmdReply;
-      notifyListeners();
-      await _say(cmdReply);
-      if (_cancelled) return;
-      if (SocialService.needsConfirm(cmdReply)) {
-        _pending = cmd;
-        await _listen();
-        return;
-      }
-      try {
-        await cmd.run();
-      } catch (_) {
-        const msg = 'Ye command abhi nahi chal payi.';
-        transcript = msg;
-        orb = OrbState.speaking;
-        notifyListeners();
-        await _say(msg);
-      }
-      await stop();
+      chat.addLocal(t, cmd.reply as String);
+      await _runCommand(cmd);
       return;
     }
 
-    final reply = await chat.sendMessage(t);
+    final reply = await chat.sendMessage(t, useTools: true);
     if (_cancelled) return;
     if (reply.isEmpty) {
       await stop();
+      return;
+    }
+    final action = chat.action;
+    if (action != null) {
+      await _runCommand(action);
       return;
     }
 
