@@ -54,7 +54,9 @@ class Agent {
 
 const _spoken =
     ' Reply in the same language the user uses (Hindi, English or Hinglish). '
-    'Your reply will be read aloud, so use plain text only: no markdown, no asterisks, no emojis, no lists unless asked.';
+    'Your reply will be read aloud, so use plain text only: no markdown, no asterisks, no emojis, no lists unless asked. '
+    'You cannot see the user\'s location and you have no live data such as weather, news, traffic, scores or prices. '
+    'Never guess or invent these; say that you do not have that information.';
 
 const List<Agent> kAgents = [
   Agent(
