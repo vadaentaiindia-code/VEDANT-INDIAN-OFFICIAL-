@@ -167,7 +167,13 @@ class ClockService {
     total += grab(r'(\d+)\s*(?:second|seconds|sec|सेकंड|सेकण्ड)');
 
     if (total <= 0) return null;
+    return timerFor(total);
+  }
 
+  // AI agent ke liye.
+  static ClockCmd alarmAt(int hour, int minute) => _setAlarm(hour, minute);
+
+  static ClockCmd timerFor(int total) {
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
     final s = total % 60;
