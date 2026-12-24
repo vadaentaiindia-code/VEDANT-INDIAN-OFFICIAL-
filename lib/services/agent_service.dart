@@ -1,4 +1,5 @@
 import 'package:url_launcher/url_launcher.dart';
+import 'app_launcher.dart';
 import 'clock_service.dart';
 import 'command_service.dart';
 import 'phone_service.dart';
@@ -92,11 +93,9 @@ class AgentService {
             {'percent': _int('0-100')}),
         _tool('open_settings', 'Open a phone settings page.',
             {'page': _enum(_settingsPages.keys.toList())}),
-        _tool('open_app', 'Open an app.', {
-          'app': _enum([
-            'youtube', 'whatsapp', 'instagram', 'facebook', 'maps', 'camera',
-            'gmail', 'dialer',
-          ])
+        _tool('open_app', 'Open any app installed on the phone.', {
+          'app': _str(
+              'App name in English as shown on the phone, e.g. calculator, youtube, camera')
         }),
         _tool('youtube_search', 'Search songs or videos on YouTube.',
             {'query': _str('Search words')}),
@@ -106,7 +105,39 @@ class AgentService {
             {'query': _str('Place to search')}),
       ];
 
-  static ClockCmd build(List<Map<String, dynamic>> calls) {
+  static const _builtIn = [
+    'youtube', 'whatsapp', 'instagram', 'facebook', 'maps', 'camera', 'gmail',
+    'dialer',
+  ];
+
+  /// Galti se "haan" na samjha jaaye: sirf chhota, saaf jawab.
+  static bool? yesNo(String text) {
+    const yes = {
+      'haan', 'han', 'ha', 'yes', 'ok', 'okay', 'bhejo', 'kardo', 'theek',
+      'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो',
+    };
+    const filler = {
+      'ji', 'kar', 'karo', 'do', 'de', 'bhej', 'hai', 'जी', 'कर', 'करो', 'दो',
+      'दे', 'भेज', 'है',
+    };
+    const no = {
+      'cancel', 'nahi', 'nahin', 'no', 'mat', 'रद्द', 'नहीं', 'कैंसल', 'मत',
+    };
+    final words = text
+        .toLowerCase()
+        .split(RegExp(r'[\s,.!?।]+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isEmpty || words.length > 4) return null;
+    if (words.any(no.contains)) return false;
+    if (words.any(yes.contains) &&
+        words.every((w) => yes.contains(w) || filler.contains(w))) {
+      return true;
+    }
+    return null;
+  }
+
+  static Future<ClockCmd> build(List<Map<String, dynamic>> calls) async {
     // pehle chupchaap wale kaam, fir alarm/timer, aakhir me ek screen badalne wala
     final quiet = <_Step>[];
     final clock = <_Step>[];
@@ -174,17 +205,29 @@ class AgentService {
           add(screen, '${s('page')} settings', PhoneService.parse(phrase));
           break;
         case 'open_app':
-          final app = s('app');
-          final ClockCmd? cmd;
-          if (app == 'camera') {
-            cmd = PhoneService.parse('camera kholo');
-          } else if (const ['maps', 'gmail', 'dialer'].contains(app)) {
-            final v = CommandService.parse('$app kholo', hindi: false);
-            cmd = v == null ? null : ClockCmd(v.reply, v.run);
+          final asked = s('app');
+          final app = asked.toLowerCase();
+          if (app.isEmpty) break;
+          if (_builtIn.contains(app)) {
+            final ClockCmd? cmd;
+            if (app == 'camera') {
+              cmd = PhoneService.parse('camera kholo');
+            } else if (const ['maps', 'gmail', 'dialer'].contains(app)) {
+              final v = CommandService.parse('$app kholo', hindi: false);
+              cmd = v == null ? null : ClockCmd(v.reply, v.run);
+            } else {
+              cmd = SocialService.parse('$app kholo');
+            }
+            add(screen, '$app kholna', cmd);
           } else {
-            cmd = SocialService.parse('$app kholo');
+            final found = AppLauncher.match(await AppLauncher.list(), asked);
+            if (found == null) {
+              problems.add('$asked app phone me nahi mila.');
+            } else {
+              add(screen, '${found.label} kholna',
+                  ClockCmd('', () => AppLauncher.open(found.package)));
+            }
           }
-          add(screen, '$app kholna', cmd);
           break;
         case 'youtube_search':
           if (s('query').isEmpty) break;
