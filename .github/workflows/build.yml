@@ -75,6 +75,7 @@ jobs:
                 <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="geo"/></intent>
                 <intent><action android:name="android.intent.action.DIAL"/><data android:scheme="tel"/></intent>
                 <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="sms"/></intent>
+                <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
               </queries>
               <application'''
           s = s.replace('<application', extra, 1)
@@ -175,6 +176,7 @@ jobs:
           echo "$PKGLINE" > "$MA"
           cat >> "$MA" <<'EOF'
 
+          import android.content.Intent
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
@@ -187,6 +189,22 @@ jobs:
                           when (call.method) {
                               "isEnabled" -> result.success(VedantAccessibilityService.instance != null)
                               "clickSend" -> result.success(VedantAccessibilityService.instance?.clickSend() ?: false)
+                              "listApps" -> {
+                                  val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                                  val apps = packageManager.queryIntentActivities(main, 0).map {
+                                      mapOf(
+                                          "label" to it.loadLabel(packageManager).toString(),
+                                          "package" to it.activityInfo.packageName
+                                      )
+                                  }
+                                  result.success(apps)
+                              }
+                              "openApp" -> {
+                                  val name = call.argument<String>("package")
+                                  val launch = if (name == null) null else packageManager.getLaunchIntentForPackage(name)
+                                  if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                  result.success(launch != null)
+                              }
                               else -> result.notImplemented()
                           }
                       }
