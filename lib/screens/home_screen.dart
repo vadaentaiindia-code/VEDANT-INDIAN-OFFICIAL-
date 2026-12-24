@@ -28,7 +28,7 @@ class HomeScreen extends StatelessWidget {
   }
 
   void _ask(BuildContext context, String text) {
-    context.read<ChatState>().sendMessage(text);
+    context.read<ChatState>().sendTyped(text);
     navTab.value = 1;
   }
 
