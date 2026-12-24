@@ -343,6 +343,15 @@ class SocialService {
     if (name.isEmpty || mm == null) return null;
     final msg = _cleanMsg(mm.group(1)!);
     if (msg.isEmpty) return null;
+    return whatsappTo(name, msg);
+  }
+
+  // AI agent bhi yahi teen kaam use karta hai.
+  static ClockCmd callContact(String name) => _callByName(name);
+
+  static ClockCmd youtubeSearch(String q) => _youtubeSearch(q);
+
+  static ClockCmd whatsappTo(String name, String msg) {
     return ClockCmd(
         '$name ko WhatsApp par ye message likhun: $msg. Haan ya cancel bolo.',
         () async {
