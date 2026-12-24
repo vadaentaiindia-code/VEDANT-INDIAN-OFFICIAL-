@@ -60,10 +60,64 @@ class CommandService {
     } catch (_) {}
   }
 
+  static const _places = [
+    'bus stop', 'bas stop', 'bus stand', 'bas stand', 'station', 'metro', 'atm',
+    'bank', 'hospital', 'aspatal', 'clinic', 'medical', 'chemist', 'pharmacy',
+    'petrol pump', 'restaurant', 'hotel', 'dhaba', 'market', 'bazar', 'bazaar',
+    'thana', 'mandir', 'masjid', 'school', 'college', 'park',
+    'बस स्टॉप', 'बस स्टैंड', 'बस अड्डा', 'स्टेशन', 'मेट्रो', 'एटीएम', 'बैंक',
+    'अस्पताल', 'हॉस्पिटल', 'क्लिनिक', 'मेडिकल', 'पेट्रोल पंप', 'रेस्टोरेंट',
+    'होटल', 'ढाबा', 'मार्केट', 'बाजार', 'बाज़ार', 'थाना', 'मंदिर', 'मस्जिद',
+    'स्कूल', 'कॉलेज', 'पार्क',
+  ];
+  static const _whereWords = {
+    'kahan', 'kidhar', 'where', 'paas', 'near', 'nearby', 'nearest', 'nazdeek',
+    'nazdik', 'kareeb', 'कहां', 'कहाँ', 'किधर', 'पास', 'नजदीक', 'नज़दीक',
+    'नजदीकी', 'नज़दीकी', 'करीब',
+  };
+  static const _notPlace = {
+    'card', 'account', 'balance', 'exam', 'कार्ड', 'खाता', 'अकाउंट', 'बैलेंस',
+    'परीक्षा',
+  };
+  static const _placeFiller = {
+    'mere', 'mera', 'meri', 'my', 'mujhe', 'sabse', 'aas', 'yahan', 'yaha',
+    'ke', 'ka', 'ki', 'me', 'mein', 'hai', 'hain', 'is', 'are', 'the', 'a',
+    'koi', 'wala', 'batao', 'bata', 'do', 'dikhao', 'dikha', 'please',
+    'vedant', 'jarvis', 'friday',
+    'मेरे', 'मेरा', 'मेरी', 'मुझे', 'सबसे', 'आस', 'यहां', 'यहाँ', 'के', 'का',
+    'की', 'में', 'है', 'हैं', 'कोई', 'वाला', 'बताओ', 'बता', 'दो', 'दिखाओ',
+    'दिखा',
+  };
+
+  // "bas stop kahan hai" -> Maps. App ko location nahi pata, AI andaza na lagaye.
+  static VoiceCommand? _parseNearby(String t, bool hindi) {
+    if (_msgWords.any(t.contains)) return null;
+    final words = t
+        .split(RegExp(r'[\s,.!?।]+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final padded = ' ${words.join(' ')} ';
+    if (!_places.any((p) => padded.contains(' $p ')) ||
+        !words.any(_whereWords.contains) ||
+        words.any(_notPlace.contains)) {
+      return null;
+    }
+    final q = words
+        .where((w) => !_whereWords.contains(w) && !_placeFiller.contains(w))
+        .join(' ')
+        .replaceAll('bas st', 'bus st');
+    return VoiceCommand(
+      _r(hindi, 'Maps पर $q ढूँढ रहा हूँ।', 'Maps par $q dhundh raha hoon.'),
+      () => _launch('geo:0,0?q=${Uri.encodeComponent(q)}'),
+    );
+  }
+
   static VoiceCommand? parse(String raw, {required bool hindi}) {
     final t = raw.toLowerCase().trim();
     if (t.isEmpty) return null;
-    return _parseMessage(raw, t, hindi) ?? _parseOpen(t, hindi);
+    return _parseMessage(raw, t, hindi) ??
+        _parseNearby(t, hindi) ??
+        _parseOpen(t, hindi);
   }
 
   static VoiceCommand? _parseOpen(String t, bool hindi) {
