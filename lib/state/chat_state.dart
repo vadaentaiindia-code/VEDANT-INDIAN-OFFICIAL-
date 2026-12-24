@@ -7,6 +7,7 @@ import '../services/agent_service.dart';
 import '../services/clock_service.dart';
 import '../services/error_text.dart';
 import '../services/gemini_service.dart';
+import '../services/social_service.dart';
 
 class ChatState extends ChangeNotifier {
   final _gemini = GeminiService();
@@ -209,6 +210,47 @@ class ChatState extends ChangeNotifier {
   /// Pichle jawab me AI ne jo phone action maanga (voice agent).
   ClockCmd? action;
 
+  ClockCmd? _pendingTyped;
+
+  /// Type kiya hua message: jawab bhi aur phone ke kaam bhi.
+  Future<void> sendTyped(String text) async {
+    final t = text.trim();
+    if (t.isEmpty || loading) return;
+
+    final waiting = _pendingTyped;
+    _pendingTyped = null;
+    // "haan" tabhi maanein jab sawaal abhi bhi aakhri message ho
+    if (waiting != null &&
+        messages.isNotEmpty &&
+        messages.last.text == waiting.reply) {
+      final answer = AgentService.yesNo(t);
+      if (answer != null) {
+        addLocal(t, answer ? 'Theek hai.' : 'Cancel kar diya.');
+        if (answer) await _runAction(waiting);
+        return;
+      }
+    }
+
+    await sendMessage(t, useTools: true);
+    final a = action;
+    if (a == null) return;
+    if (SocialService.needsConfirm(a.reply)) {
+      _pendingTyped = a;
+    } else {
+      await _runAction(a);
+    }
+  }
+
+  Future<void> _runAction(ClockCmd cmd) async {
+    try {
+      await cmd.run();
+    } catch (_) {
+      messages.add(ChatMessage('Ye command abhi nahi chal payi.', isUser: false));
+      _save();
+      notifyListeners();
+    }
+  }
+
   Future<String> sendMessage(String text, {bool useTools = false}) async {
     action = null;
     final t = text.trim();
@@ -240,7 +282,7 @@ class ChatState extends ChangeNotifier {
         tools: useTools ? AgentService.tools : null,
       );
       if (useTools && !_gemini.failed && _gemini.calls.isNotEmpty) {
-        action = AgentService.build(_gemini.calls);
+        action = await AgentService.build(_gemini.calls);
         reply = action!.reply;
       }
     } catch (e) {
