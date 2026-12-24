@@ -36,7 +36,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = (preset ?? _ctrl.text).trim();
     if (text.isEmpty || context.read<ChatState>().loading) return;
     _ctrl.clear();
-    final f = context.read<ChatState>().sendMessage(text);
+    final f = context.read<ChatState>().sendTyped(text);
     _down();
     await f;
     _down();
