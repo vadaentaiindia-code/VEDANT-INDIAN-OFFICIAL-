@@ -282,6 +282,26 @@ class SocialService {
     });
   }
 
+  // "भेजें बोलो मैं आ रहा हूं" -> "मैं आ रहा हूं"
+  static final _sendPrefix = RegExp(
+      r'^(?:bhej\s?d(?:o|ijiye|ena)|bhej(?:o|en|ein|iye)?|send\s+(?:karo|kar\s?do)|karo|karen|kar\s?do|भेज\s?(?:दो|दीजिए|दीजिये|देना)|भेजो|भेजें|भेजिए|भेजिये|भेज|करो|करें|कर\s?दो)(?=[\s,]|$)[\s,]*',
+      caseSensitive: false);
+  static final _sayPrefix = RegExp(
+      r'^(?:bolo|boliye|bol\s+do|likho|likh\s+do|बोलो|बोलिए|बोलिये|बोल\s+दो|लिखो|लिख\s+दो)(?=[\s,]|$)[\s,]*',
+      caseSensitive: false);
+  static final _kiPrefix =
+      RegExp(r'^(?:ki|कि)(?=[\s,]|$)[\s,]*', caseSensitive: false);
+
+  static String _cleanMsg(String s) {
+    var q = s.trim();
+    final sent = q.replaceFirst(_sendPrefix, '');
+    final hadSend = sent != q;
+    q = sent;
+    final said = q.replaceFirst(_sayPrefix, '');
+    if (said != q && (hadSend || _kiPrefix.hasMatch(said))) q = said;
+    return q.replaceFirst(_kiPrefix, '').trim();
+  }
+
   static ClockCmd _whatsappChat(String t, String num) {
     var n = num.replaceAll('+', '');
     if (n.length == 10) n = '91$n';
@@ -291,7 +311,8 @@ class SocialService {
             caseSensitive: false, dotAll: true)
         .firstMatch(t);
     if (m != null) {
-      msg = m.group(2)!.replaceAll(RegExp(r'\d[\d\s\-]{6,}\d'), '').trim();
+      msg = _cleanMsg(
+          m.group(2)!.replaceAll(RegExp(r'\d[\d\s\-]{6,}\d'), '').trim());
     }
     final url = msg.isEmpty
         ? 'https://wa.me/$n'
@@ -320,13 +341,7 @@ class SocialService {
             caseSensitive: false, dotAll: true)
         .firstMatch(m.group(2)!);
     if (name.isEmpty || mm == null) return null;
-    final msg = mm
-        .group(1)!
-        .replaceFirst(
-            RegExp(r'^(bhejo|bhej do|भेजो|भेज दो|karo|kar do|करो|कर दो|ki|कि)(\s+|$)',
-                caseSensitive: false),
-            '')
-        .trim();
+    final msg = _cleanMsg(mm.group(1)!);
     if (msg.isEmpty) return null;
     return ClockCmd(
         '$name ko WhatsApp par ye message likhun: $msg. Haan ya cancel bolo.',
