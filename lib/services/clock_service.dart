@@ -21,9 +21,29 @@ class ClockService {
         t.contains('अलार्म') ||
         t.contains('alaram');
 
+    if ((isTimer || isAlarm) && _isCancel(t)) {
+      return ClockCmd(
+          'Alarm ya timer band karna mujhe abhi nahi aata. Clock app me band kar dijiye.',
+          () async {});
+    }
+
     if (isTimer) return _timer(t);
     if (isAlarm) return _alarm(t);
     return null;
+  }
+
+  static bool _isCancel(String t) {
+    // "alarm mat lagao"
+    if (RegExp(r'(^|\s)(mat|nahi|nahin|मत|नहीं)\s+(laga|set|लगा)').hasMatch(t)) {
+      return true;
+    }
+    // "gas band karne ka alarm lagao" me alarm lagana hi hai
+    if (RegExp(r'(^|\s)(lagao|laga|set|लगाओ|लगा)(?=[\s,.!?।]|$)').hasMatch(t)) {
+      return false;
+    }
+    return RegExp(
+            r'(^|\s)(band|bandh|cancel|delete|remove|hatao|hata|stop|बंद|बन्द|हटाओ|हटा|कैंसल)(?=[\s,.!?।]|$)')
+        .hasMatch(t);
   }
 
   static String _two(int n) => n.toString().padLeft(2, '0');
