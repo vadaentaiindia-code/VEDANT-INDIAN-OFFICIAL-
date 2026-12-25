@@ -223,6 +223,7 @@ jobs:
                   return try {
                       val service = Intent(this, VedantWakeService::class.java)
                       if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+                      getSharedPreferences("vedant_wake", 0).edit().putBoolean("stopped", false).apply()
                       "ok"
                   } catch (e: Exception) {
                       "error"
@@ -257,6 +258,9 @@ jobs:
                                   stopService(Intent(this, VedantWakeService::class.java))
                                   result.success(null)
                               }
+                              "wakeStopped" -> result.success(
+                                  getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
+                              )
                               "consumeWake" -> {
                                   val at = VedantWakeService.wakeAt
                                   VedantWakeService.wakeAt = 0L
@@ -363,6 +367,7 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (intent?.action == STOP) {
+                      getSharedPreferences("vedant_wake", 0).edit().putBoolean("stopped", true).apply()
                       stopSelf()
                       return START_NOT_STICKY
                   }
