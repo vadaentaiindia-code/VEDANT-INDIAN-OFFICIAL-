@@ -161,9 +161,16 @@ class ChatState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // "forget it" ya "bhool jao yaar" se yaadein na mitein
+  static const _vague = {
+    'it', 'that', 'this', 'all', 'about it', 'yaar', 'sab', 'kuch', 'ye', 'yeh',
+    'wo', 'woh', 'ab', 'mat', 'ise', 'isko', 'use', 'usko', 'इसे', 'ये', 'वो',
+    'यार', 'सब', 'कुछ', 'मत',
+  };
+
   void forgetMemory(String q) {
-    final key = q.trim().toLowerCase();
-    if (key.isEmpty) return;
+    final key = q.trim().toLowerCase().replaceAll(RegExp(r'[.!?।]+$'), '');
+    if (key.length < 3 || _vague.contains(key)) return;
     memories.removeWhere((m) => m.toLowerCase().contains(key));
     _save();
     notifyListeners();
