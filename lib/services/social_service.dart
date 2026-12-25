@@ -78,6 +78,10 @@ class SocialService {
 
   static bool _has(String t, List<String> w) => w.any(t.contains);
 
+  // "call mat karo" ya "call recording kaise band karein" par call na lage
+  static final _noCall = RegExp(
+      r'(^|\s)(mat|nahi|nahin|band|bandh|cancel|recording|history|kaise|kya|kyu|kyun|how|why|मत|नहीं|बंद|कैसे|क्या|क्यों)(?=[\s,.!?।]|$)');
+
   static bool needsConfirm(String reply) =>
       reply.endsWith('Haan ya cancel bolo.');
 
@@ -135,13 +139,19 @@ class SocialService {
           () async {});
     }
 
+    final noCall = _noCall.hasMatch(t);
+
     if (!isMessage &&
+        !noCall &&
         num != null &&
         _has(t, ['call', 'कॉल', 'फोन', 'phone', 'dial', 'milao', 'मिलाओ'])) {
       return _call(num);
     }
     final callWord = RegExp(r'(^|\s)(call|कॉल)(\s|$)').hasMatch(t);
-    if (!isMessage && num == null && (_has(t, _callPhrases) || callWord)) {
+    if (!isMessage &&
+        !noCall &&
+        num == null &&
+        (_has(t, _callPhrases) || callWord)) {
       final name = _stripWords(t, _callFiller);
       if (name.isEmpty) {
         return ClockCmd('Dialer khol raha hoon, number daal lijiye.', () async {
