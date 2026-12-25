@@ -80,11 +80,9 @@ class PhoneService {
     if (_has(t, ['camera', 'कैमरा']) &&
         _has(t, ['kholo', 'khol', 'open', 'खोल', 'chalu'])) {
       return ClockCmd('Camera khol raha hoon.', () async {
-        try {
-          await const AndroidIntent(
+        await const AndroidIntent(
                   action: 'android.media.action.STILL_IMAGE_CAMERA')
               .launch();
-        } catch (_) {}
       });
     }
     return null;
@@ -102,9 +100,7 @@ class PhoneService {
             _has(t, ['roko', 'ruko', 'band', 'bandh', 'stop', 'रोक', 'बंद']));
     if (pause) {
       return ClockCmd('Gaana pause kar raha hoon.', () async {
-        try {
-          await FlutterMediaController.togglePlayPause();
-        } catch (_) {}
+        await FlutterMediaController.togglePlayPause();
       });
     }
 
@@ -113,9 +109,7 @@ class PhoneService {
         _has(t, ['agla', 'next', 'skip', 'अगला', 'आगे']);
     if (next) {
       return ClockCmd('Agla gaana laga raha hoon.', () async {
-        try {
-          await FlutterMediaController.nextTrack();
-        } catch (_) {}
+        await FlutterMediaController.nextTrack();
       });
     }
 
@@ -124,9 +118,7 @@ class PhoneService {
         _has(t, ['pichla', 'pichhla', 'previous', 'prev', 'पिछला']);
     if (prev) {
       return ClockCmd('Pichla gaana laga raha hoon.', () async {
-        try {
-          await FlutterMediaController.previousTrack();
-        } catch (_) {}
+        await FlutterMediaController.previousTrack();
       });
     }
 
@@ -135,9 +127,7 @@ class PhoneService {
         _has(t, ['chalao', 'chala', 'chalu', 'play', 'resume', 'shuru', 'चलाओ', 'चालू']);
     if (play) {
       return ClockCmd('Gaana chala raha hoon.', () async {
-        try {
-          await FlutterMediaController.togglePlayPause();
-        } catch (_) {}
+        await FlutterMediaController.togglePlayPause();
       });
     }
     return null;
@@ -147,15 +137,11 @@ class PhoneService {
     final off = _has(t, ['off', 'band', 'bandh', 'बंद', 'बन्द', 'bujha', 'बुझा']);
     if (off) {
       return ClockCmd('Torch band kar raha hoon.', () async {
-        try {
-          await TorchLight.disableTorch();
-        } catch (_) {}
+        await TorchLight.disableTorch();
       });
     }
     return ClockCmd('Torch on kar raha hoon.', () async {
-      try {
-        await TorchLight.enableTorch();
-      } catch (_) {}
+      await TorchLight.enableTorch();
     });
   }
 
@@ -202,9 +188,7 @@ class PhoneService {
 
   static ClockCmd _settings(String action, String name) {
     return ClockCmd('$name ki settings khol raha hoon.', () async {
-      try {
-        await AndroidIntent(action: action).launch();
-      } catch (_) {}
+      await AndroidIntent(action: action).launch();
     });
   }
 }
