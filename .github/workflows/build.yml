@@ -120,7 +120,9 @@ jobs:
           cat >> "$DIR/VedantAccessibilityService.kt" <<'EOF'
 
           import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
           import android.content.Intent
+          import android.graphics.Path
           import android.view.accessibility.AccessibilityEvent
           import android.view.accessibility.AccessibilityNodeInfo
 
@@ -141,6 +143,60 @@ jobs:
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
               override fun onInterrupt() {}
+
+              // screen padhna, scroll, back: jo app abhi samne hai us par
+              fun screen(action: String): Map<String, String> {
+                  val root = rootInActiveWindow ?: return mapOf("status" to "fail")
+                  val pkg = root.packageName?.toString() ?: ""
+                  if (pkg.isEmpty() || pkg == packageName) return mapOf("status" to "fail")
+                  if (action == "back") return status(performGlobalAction(GLOBAL_ACTION_BACK))
+                  if (isPrivate(pkg)) return mapOf("status" to "private")
+                  if (action == "read") {
+                      val parts = LinkedHashSet<String>()
+                      collect(root, parts, 0)
+                      return mapOf("status" to "ok", "text" to parts.joinToString(". ").take(1500))
+                  }
+                  return status(swipe(action == "down"))
+              }
+
+              fun status(done: Boolean): Map<String, String> =
+                  mapOf("status" to if (done) "ok" else "fail")
+
+              private fun isPrivate(pkg: String): Boolean {
+                  val label = try {
+                      packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                  } catch (e: Exception) {
+                      ""
+                  }
+                  val name = (pkg + " " + label).lowercase()
+                  return listOf(
+                      "bank", "paisa", "pay", "bhim", "upi", "wallet", "sbi", "yono", "imobile",
+                      "hdfc", "axis", "kotak", "icici", "mobikwik", "freecharge", "dreamplug"
+                  ).any { name.contains(it) }
+              }
+
+              private fun collect(node: AccessibilityNodeInfo?, out: LinkedHashSet<String>, depth: Int) {
+                  if (node == null || depth > 40 || out.size > 200) return
+                  // password wale dabbe kabhi nahi padhe jaate
+                  if (node.isPassword) return
+                  if (node.isVisibleToUser) {
+                      val text = (node.text ?: node.contentDescription)?.toString()?.trim()
+                      if (text != null && text.length > 1) out.add(text)
+                  }
+                  for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
+              }
+
+              private fun swipe(down: Boolean): Boolean {
+                  val screen = resources.displayMetrics
+                  val x = screen.widthPixels / 2f
+                  val path = Path()
+                  path.moveTo(x, screen.heightPixels * (if (down) 0.72f else 0.32f))
+                  path.lineTo(x, screen.heightPixels * (if (down) 0.32f else 0.72f))
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0L, 300L))
+                      .build()
+                  return dispatchGesture(gesture, null, null)
+              }
 
               fun clickSend(): Boolean {
                   val root = rootInActiveWindow ?: return false
@@ -184,6 +240,7 @@ jobs:
           cat >> "$MA" <<'EOF'
 
           import android.Manifest
+          import android.accessibilityservice.AccessibilityService
           import android.app.NotificationManager
           import android.content.Intent
           import android.content.pm.PackageManager
@@ -192,6 +249,8 @@ jobs:
           import android.os.Build
           import android.os.Bundle
           import android.os.Environment
+          import android.os.Handler
+          import android.os.Looper
           import android.os.StatFs
           import android.os.SystemClock
           import android.provider.Settings
@@ -287,6 +346,21 @@ jobs:
                               "wakeStopped" -> result.success(
                                   getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
                               )
+                              "screen" -> {
+                                  val service = VedantAccessibilityService.instance
+                                  val action = call.argument<String>("action") ?: ""
+                                  if (service == null) {
+                                      result.success(mapOf("status" to "off"))
+                                  } else if (action == "home") {
+                                      result.success(service.status(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)))
+                                  } else {
+                                      // VEDANT peeche, pichla app samne
+                                      moveTaskToBack(true)
+                                      Handler(Looper.getMainLooper()).postDelayed(
+                                          { result.success(service.screen(action)) }, 900L
+                                      )
+                                  }
+                              }
                               "battery" -> {
                                   val battery = getSystemService(BatteryManager::class.java)
                                   result.success(
@@ -353,14 +427,14 @@ jobs:
               android:accessibilityFeedbackType="feedbackGeneric"
               android:accessibilityFlags="flagReportViewIds"
               android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
               android:notificationTimeout="100"
-              android:packageNames="com.whatsapp,com.whatsapp.w4b"
               android:description="@string/vedant_acc_desc" />
           EOF
           cat > android/app/src/main/res/values/vedant_strings.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="vedant_acc_desc">VEDANT AI aapke bolne par WhatsApp ka Send button dabata hai.</string>
+              <string name="vedant_acc_desc">VEDANT AI aapke kehne par screen padhta hai, scroll, back, home karta hai aur WhatsApp ka Send button dabata hai.</string>
           </resources>
           EOF
 
