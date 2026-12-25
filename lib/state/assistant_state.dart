@@ -376,7 +376,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     if (isYes && !_cancelled) {
       try {
         await cmd.run();
-      } catch (_) {}
+      } catch (_) {
+        const failure = 'Ye command abhi nahi chal payi.';
+        transcript = failure;
+        orb = OrbState.speaking;
+        notifyListeners();
+        await _say(failure);
+      }
     }
     await stop();
   }
@@ -394,7 +400,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     try {
+      // Action pehle chalao; success tabhi bolo jab platform ne action accept kiya ho.
       await cmd.run();
+      if (_cancelled) return;
+      transcript = cmdReply;
+      orb = OrbState.speaking;
+      notifyListeners();
+      await _say(cmdReply);
     } catch (_) {
       const msg = 'Ye command abhi nahi chal payi.';
       transcript = msg;
