@@ -1,297 +1,464 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/agents.dart';
-import '../models/message.dart';
+import '../models/voice_profiles.dart';
 import '../services/agent_service.dart';
 import '../services/clock_service.dart';
-import '../services/error_text.dart';
-import '../services/gemini_service.dart';
+import '../services/command_service.dart';
+import '../services/phone_service.dart';
 import '../services/social_service.dart';
+import '../services/voice_service.dart';
+import '../services/wake_service.dart';
+import 'chat_state.dart';
+import 'voice_studio.dart';
 
-class ChatState extends ChangeNotifier {
-  final _gemini = GeminiService();
+enum OrbState { idle, listening, thinking, speaking }
 
-  List<ChatMessage> messages = [];
-  List<ChatSession> sessions = [];
-  List<String> memories = [];
-  bool loading = false;
-  bool premium = false;
-  int replyStyle = 0;
-  String locale = 'hi_IN';
-  Agent agent = kAgents.first;
-
-  final Map<String, double> _vr = {};
-  final Map<String, double> _vp = {};
-
-  double get rate => _vr[agent.id] ?? agent.rate;
-  double get pitch => _vp[agent.id] ?? agent.pitch;
-
-  ChatState() {
+class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
+  AssistantState(this.chat) {
+    WidgetsBinding.instance.addObserver(this);
+    chat.addListener(_syncVoice);
+    _syncVoice();
+    VoiceStudio.instance.cfg('jarvis'); // saved awaaz pehle se load ho jaaye
     _load();
+  }
+
+  static const _wakeWords = [
+    'jarvis', 'jarvas', 'jarvish', 'friday', 'vedant', 'vedanta', 'vedaant',
+    'जार्विस', 'जारविस', 'जर्विस', 'फ्राइडे', 'फ्राईडे', 'फ्रायडे',
+    'वेदांत', 'वेदान्त',
+  ];
+
+  static const Map<String, String> _agentVoices = {
+    'vedant': 'Orus',
+    'jarvis': 'Charon',
+    'friday': 'Zephyr',
+    'vision': 'Sadaltager',
+    'ultron': 'Algenib',
+  };
+
+  final ChatState chat;
+  final VoiceService voice = VoiceService();
+
+  OrbState orb = OrbState.idle;
+  String transcript = '';
+  bool handsFree = false;
+  bool wakeMode = false;
+  bool background = false;
+  bool _wakeActive = false;
+  bool _cancelled = false;
+  bool _bgPaused = false;
+  dynamic _pending;
+
+  bool get wakeListening => _wakeActive;
+
+  double get _rate => VoiceProfile.of(chat.agent).applyRate(chat.rate);
+  double get _pitch => VoiceProfile.of(chat.agent).applyPitch(chat.pitch);
+
+  /// Voice Studio me chuni awaaz Jarvis aur Friday par lagti hai.
+  Future<void> _say(String text) {
+    final slot = VoiceStudio.slotForAgent(chat.agent);
+    if (slot == null) {
+      return voice.speak(text, rate: _rate, pitch: _pitch);
+    }
+    final c = VoiceStudio.instance.cfg(slot);
+    return voice.speak(text,
+        rate: c.rate, pitch: c.pitch, voiceName: c.voice);
+  }
+
+  void _syncVoice() {
+    final n = chat.agent.name.toLowerCase();
+    String v = 'Kore';
+    for (final e in _agentVoices.entries) {
+      if (n.contains(e.key)) {
+        v = e.value;
+        break;
+      }
+    }
+    voice.geminiVoice = v;
+  }
+
+  @override
+  void dispose() {
+    chat.removeListener(_syncVoice);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _load() async {
     try {
       final p = await SharedPreferences.getInstance();
-      memories = p.getStringList('mem') ?? [];
-      premium = p.getBool('premium') ?? false;
-      replyStyle = p.getInt('replyStyle') ?? 0;
-      locale = p.getString('locale') ?? 'hi_IN';
-      final aid = p.getString('agent');
-      agent = kAgents.firstWhere((a) => a.id == aid, orElse: () => kAgents.first);
-      final raw = p.getString('sessions');
-      if (raw != null) {
-        sessions = (jsonDecode(raw) as List)
-            .map((e) => ChatSession.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+      handsFree = p.getBool('handsFree') ?? false;
+      wakeMode = p.getBool('wakeMode') ?? false;
+      background = p.getBool('bgWake') ?? false;
+      // phone restart ke baad app kholte hi service wapas chalu
+      if (background) {
+        background = await WakeService.start(ask: false) == 'ok';
       }
-      final cur = p.getString('current');
-      if (cur != null) {
-        messages = ChatSession.fromJson(
-                Map<String, dynamic>.from(jsonDecode(cur)))
-            .messages;
-      }
-      final v = p.getString('voice');
-      if (v != null) {
-        final m = Map<String, dynamic>.from(jsonDecode(v));
-        m.forEach((k, val) {
-          _vr[k] = (val[0] as num).toDouble();
-          _vp[k] = (val[1] as num).toDouble();
-        });
-      }
+      notifyListeners();
+      await _onResume();
     } catch (_) {}
-    notifyListeners();
   }
 
-  Future<void> _save() async {
+  Future<void> setHandsFree(bool v) async {
+    handsFree = v;
+    notifyListeners();
     try {
       final p = await SharedPreferences.getInstance();
-      await p.setStringList('mem', memories);
-      await p.setBool('premium', premium);
-      await p.setInt('replyStyle', replyStyle);
-      await p.setString('locale', locale);
-      await p.setString('agent', agent.id);
-      await p.setString(
-          'sessions', jsonEncode(sessions.map((s) => s.toJson()).toList()));
-      await p.setString(
-          'current',
-          jsonEncode(ChatSession(
-            title: 'current',
-            agentId: agent.id,
-            messages: List.of(messages),
-          ).toJson()));
-      final v = <String, List<double>>{};
-      for (final k in _vr.keys) {
-        v[k] = [_vr[k]!, _vp[k] ?? 1.0];
-      }
-      await p.setString('voice', jsonEncode(v));
+      await p.setBool('handsFree', v);
     } catch (_) {}
   }
 
-  void setAgent(Agent a) {
-    agent = a;
-    _save();
+  Future<void> setWakeMode(bool v) async {
+    wakeMode = v;
     notifyListeners();
-  }
-
-  void setPremium(bool v) {
-    premium = v;
-    _save();
-    notifyListeners();
-  }
-
-  void setReplyStyle(int v) {
-    replyStyle = v;
-    _save();
-    notifyListeners();
-  }
-
-  void setLocale(String v) {
-    locale = v;
-    _save();
-    notifyListeners();
-  }
-
-  void setVoice(double r, double p) {
-    _vr[agent.id] = r;
-    _vp[agent.id] = p;
-    _save();
-    notifyListeners();
-  }
-
-  void newChat() {
-    if (loading) return;
-    if (messages.isNotEmpty) {
-      final first = messages.firstWhere((m) => m.isUser,
-          orElse: () => messages.first);
-      sessions.insert(
-        0,
-        ChatSession(
-          title: first.text,
-          agentId: agent.id,
-          messages: List.of(messages),
-        ),
-      );
-      if (sessions.length > 50) sessions.removeLast();
-    }
-    messages = [];
-    _save();
-    notifyListeners();
-  }
-
-  void deleteSession(ChatSession s) {
-    sessions.remove(s);
-    _save();
-    notifyListeners();
-  }
-
-  void addMemory(String t) {
-    final v = t.trim();
-    if (v.isEmpty || memories.contains(v)) return;
-    memories.insert(0, v);
-    if (memories.length > 60) memories.removeLast();
-    _save();
-    notifyListeners();
-  }
-
-  void removeMemory(String t) {
-    memories.remove(t);
-    _save();
-    notifyListeners();
-  }
-
-  void forgetMemory(String q) {
-    final key = q.trim().toLowerCase();
-    if (key.isEmpty) return;
-    memories.removeWhere((m) => m.toLowerCase().contains(key));
-    _save();
-    notifyListeners();
-  }
-
-  void clearMemory() {
-    memories.clear();
-    _save();
-    notifyListeners();
-  }
-
-  String _prompt() {
-    const lens = [
-      'Keep replies very short (1-2 sentences), ideal for voice.',
-      'Keep replies concise.',
-      'Give detailed, well-structured replies.',
-    ];
-    final mem = memories.isEmpty
-        ? ''
-        : '\nKnown facts about the user: ${memories.join('; ')}.';
-    return '${agent.prompt}\n${lens[replyStyle]}\n'
-        'Reply in the same language the user used (Hindi, English or Hinglish).$mem';
-  }
-
-  static final _rememberRe = RegExp(
-      r'(yaad rakh(?:o|na)?|yaad kar ?lo|remember(?: that)?|याद रख(?:ो|ना)?|याद कर ?लो)(?:\s+(?:that|ki|कि))?\s+(?<m>.+)$',
-      caseSensitive: false,
-      dotAll: true);
-
-  static final _forgetRe = RegExp(
-      r'(bhool ja(?:o|na)?|bhul ja(?:o|na)?|forget(?: that)?|भूल जा(?:ओ|ना)?)(?:\s+(?:that|ki|कि))?\s+(?<m>.+)$',
-      caseSensitive: false,
-      dotAll: true);
-  
-    void addLocal(String userText, String replyText) {
-    final u = userText.trim();
-    if (u.isEmpty) return;
-    messages.add(ChatMessage(u, isUser: true));
-    messages.add(ChatMessage(replyText, isUser: false));
-    _save();
-    notifyListeners();
-  }
-
-  /// Pichle jawab me AI ne jo phone action maanga (voice agent).
-  ClockCmd? action;
-
-  ClockCmd? _pendingTyped;
-
-  /// Type kiya hua message: jawab bhi aur phone ke kaam bhi.
-  Future<void> sendTyped(String text) async {
-    final t = text.trim();
-    if (t.isEmpty || loading) return;
-
-    final waiting = _pendingTyped;
-    _pendingTyped = null;
-    // "haan" tabhi maanein jab sawaal abhi bhi aakhri message ho
-    if (waiting != null &&
-        messages.isNotEmpty &&
-        messages.last.text == waiting.reply) {
-      final answer = AgentService.yesNo(t);
-      if (answer != null) {
-        addLocal(t, answer ? 'Theek hai.' : 'Cancel kar diya.');
-        if (answer) await _runAction(waiting);
-        return;
-      }
-    }
-
-    await sendMessage(t, useTools: true);
-    final a = action;
-    if (a == null) return;
-    if (SocialService.needsConfirm(a.reply)) {
-      _pendingTyped = a;
-    } else {
-      await _runAction(a);
-    }
-  }
-
-  Future<void> _runAction(ClockCmd cmd) async {
     try {
-      await cmd.run();
-    } catch (_) {
-      messages.add(ChatMessage('Ye command abhi nahi chal payi.', isUser: false));
-      _save();
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('wakeMode', v);
+    } catch (_) {}
+    if (v) {
+      _startWake();
+    } else if (_wakeActive) {
+      _wakeActive = false;
+      await voice.stopAll();
       notifyListeners();
     }
   }
 
-  Future<String> sendMessage(String text, {bool useTools = false}) async {
-    action = null;
-    final t = text.trim();
-    if (t.isEmpty || loading) return '';
-    messages.add(ChatMessage(t, isUser: true));
-
-    final mem = _rememberRe.firstMatch(t);
-    if (mem != null) addMemory(mem.namedGroup('m')!);
-
-    final fg = _forgetRe.firstMatch(t);
-    if (fg != null) forgetMemory(fg.namedGroup('m')!);
-
-    loading = true;
-    _save();
-    notifyListeners();
-
-    final recent =
-        messages.length > 20 ? messages.sublist(messages.length - 20) : messages;
-    final history = recent
-        .map((m) => {'role': m.isUser ? 'user' : 'model', 'text': m.text})
-        .toList();
-
-    String reply;
-    try {
-      reply = await _gemini.send(
-        history: history,
-        systemPrompt:
-            useTools ? '${_prompt()}\n${AgentService.rules()}' : _prompt(),
-        tools: useTools ? AgentService.tools : null,
-      );
-      if (useTools && !_gemini.failed && _gemini.calls.isNotEmpty) {
-        action = await AgentService.build(_gemini.calls);
-        reply = action!.reply;
-      }
-    } catch (e) {
-      reply = friendlyError(e);
+  Future<String> setBackgroundWake(bool v) async {
+    var result = 'ok';
+    if (v) {
+      result = await WakeService.start(ask: true);
+    } else {
+      await WakeService.stop();
     }
-    messages.add(ChatMessage(reply, isUser: false));
-    loading = false;
-    _save();
+    background = v && result == 'ok';
     notifyListeners();
-    return reply;
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('bgWake', background);
+    } catch (_) {}
+    return result;
+  }
+
+  /// App samne aaya: background se jagaya gaya ho to turant sunna shuru.
+  Future<void> _onResume() async {
+    if (await WakeService.consumeWake()) {
+      if (_wakeActive) {
+        _wakeActive = false;
+        await voice.stopAll();
+      }
+      if (orb != OrbState.idle) return;
+      if (!await voice.init()) return;
+      _cancelled = false;
+      await _greet();
+      return;
+    }
+    if (wakeMode && orb == OrbState.idle) await _startWake();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.paused) {
+      _bgPaused = true;
+      if (_wakeActive) {
+        _wakeActive = false;
+        voice.stopAll();
+        notifyListeners();
+      }
+      if (orb != OrbState.idle) stop();
+    } else if (s == AppLifecycleState.resumed) {
+      _bgPaused = false;
+      _onResume();
+    }
+  }
+
+  bool _hasWake(String t) {
+    final l = t.toLowerCase();
+    return _wakeWords.any(l.contains);
+  }
+
+  String _strip(String t) {
+    var s = t;
+    final l = t.toLowerCase();
+    for (final w in _wakeWords) {
+      final i = l.indexOf(w);
+      if (i >= 0) {
+        s = t.substring(0, i) + t.substring(i + w.length);
+        break;
+      }
+    }
+    return s
+        .replaceFirst(
+            RegExp(r'^[\s,]*(hey|hi|ok|okay|हे|ओके)?[\s,]*',
+                caseSensitive: false),
+            '')
+        .trim();
+  }
+
+  Future<void> _startWake() async {
+    if (!wakeMode || _bgPaused || orb != OrbState.idle || _wakeActive) return;
+    _wakeActive = true;
+    notifyListeners();
+
+    final ok = await voice.init();
+    if (!ok) {
+      _wakeActive = false;
+      wakeMode = false;
+      notifyListeners();
+      return;
+    }
+    if (!wakeMode || orb != OrbState.idle) {
+      _wakeActive = false;
+      notifyListeners();
+      return;
+    }
+
+    voice.locale = chat.locale;
+    voice.onStatus = (s) {
+      if (s != 'done' && s != 'notListening') return;
+      if (orb == OrbState.idle && _wakeActive) {
+        _wakeActive = false;
+        notifyListeners();
+        Future.delayed(const Duration(milliseconds: 250), _startWake);
+      } else if (orb == OrbState.listening) {
+        Future.delayed(const Duration(milliseconds: 900), () {
+          if (orb == OrbState.listening && !_cancelled) stop();
+        });
+      }
+    };
+    voice.onError = (_) {
+      if (orb == OrbState.idle && _wakeActive) {
+        _wakeActive = false;
+        notifyListeners();
+        Future.delayed(const Duration(milliseconds: 400), _startWake);
+      } else if (orb == OrbState.listening) {
+        stop();
+      }
+    };
+
+    await voice.listen(
+      onPartial: _wakePartial,
+      onFinal: _wakeFinal,
+      continuous: true,
+    );
+  }
+
+  void _wakePartial(String t) {
+    if (orb == OrbState.idle && _hasWake(t)) {
+      _wakeActive = false;
+      _cancelled = false;
+      orb = OrbState.listening;
+      final s = _strip(t);
+      transcript = s.isEmpty ? 'Ji, boliye...' : s;
+      notifyListeners();
+    } else if (orb == OrbState.listening && t.isNotEmpty) {
+      final s = _strip(t);
+      if (s.isNotEmpty) {
+        transcript = s;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _wakeFinal(String t) async {
+    if (orb == OrbState.idle && !_hasWake(t)) return;
+    final rest = _strip(t);
+    _wakeActive = false;
+    if (orb == OrbState.idle) {
+      _cancelled = false;
+      orb = OrbState.listening;
+      notifyListeners();
+    }
+    if (rest.isEmpty) {
+      await _greet();
+    } else {
+      await _handleFinal(rest);
+    }
+  }
+
+  Future<void> _greet() async {
+    final p = VoiceProfile.of(chat.agent);
+    final g = chat.locale == 'hi_IN' ? p.greetHi : p.greetEn;
+    orb = OrbState.speaking;
+    transcript = g;
+    notifyListeners();
+    await _say(g);
+    if (_cancelled) return;
+    await _listen();
+  }
+
+  Future<void> toggleMic() async {
+    if (orb != OrbState.idle) {
+      await stop();
+      return;
+    }
+    _cancelled = false;
+    if (_wakeActive) {
+      _wakeActive = false;
+      await voice.stopAll();
+    }
+    await _listen();
+  }
+
+  Future<void> _listen() async {
+    voice.onStatus = (s) {
+      if ((s == 'done' || s == 'notListening') && orb == OrbState.listening) {
+        Future.delayed(const Duration(milliseconds: 900), () {
+          if (orb == OrbState.listening && !_cancelled) stop();
+        });
+      }
+    };
+    voice.onError = (_) {
+      if (orb == OrbState.listening) stop();
+    };
+
+    final ok = await voice.init();
+    if (!ok) {
+      orb = OrbState.idle;
+      transcript = 'Mic permission ya speech service nahi mili';
+      notifyListeners();
+      return;
+    }
+
+    orb = OrbState.listening;
+    transcript =
+        handsFree ? 'Sun raha hoon (hands-free)...' : 'Sun raha hoon...';
+    notifyListeners();
+
+    voice.locale = chat.locale;
+    await voice.listen(
+      onPartial: (t) {
+        if (t.isNotEmpty) {
+          transcript = t;
+          notifyListeners();
+        }
+      },
+      onFinal: _handleFinal,
+    );
+  }
+
+  Future<void> _answerPending(String t) async {
+    final cmd = _pending;
+    _pending = null;
+    final words = t.toLowerCase().split(RegExp(r'[\s,.!?]+'));
+    const yes = {
+      'haan', 'han', 'ha', 'yes', 'ok', 'okay', 'bhejo', 'kardo', 'theek',
+      'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो',
+    };
+    const no = {
+      'cancel', 'nahi', 'nahin', 'no', 'mat', 'रद्द', 'नहीं', 'कैंसल', 'मत',
+    };
+    final isNo = words.any(no.contains);
+    final isYes = !isNo && words.any(yes.contains);
+
+    final msg = isYes ? 'Theek hai.' : 'Cancel kar diya.';
+    orb = OrbState.speaking;
+    transcript = msg;
+    notifyListeners();
+    await _say(msg);
+    if (isYes && !_cancelled) {
+      try {
+        await cmd.run();
+      } catch (_) {}
+    }
+    await stop();
+  }
+
+  Future<void> _runCommand(dynamic cmd) async {
+    final String cmdReply = cmd.reply as String;
+    orb = OrbState.speaking;
+    transcript = cmdReply;
+    notifyListeners();
+    await _say(cmdReply);
+    if (_cancelled) return;
+    if (SocialService.needsConfirm(cmdReply)) {
+      _pending = cmd;
+      await _listen();
+      return;
+    }
+    try {
+      await cmd.run();
+    } catch (_) {
+      const msg = 'Ye command abhi nahi chal payi.';
+      transcript = msg;
+      orb = OrbState.speaking;
+      notifyListeners();
+      await _say(msg);
+    }
+    await stop();
+  }
+
+  Future<void> _handleFinal(String text) async {
+    if (_cancelled) return;
+    final t = text.trim();
+    if (t.isEmpty) {
+      await stop();
+      return;
+    }
+    if (_pending != null) {
+      await _answerPending(t);
+      return;
+    }
+    if (handsFree && CommandService.isStop(t)) {
+      await stop();
+      return;
+    }
+
+    transcript = t;
+    orb = OrbState.thinking;
+    notifyListeners();
+
+    // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
+    final dynamic cmd = AgentService.isCompound(t)
+        ? null
+        : ClockService.parse(t) ??
+            SocialService.parse(t) ??
+            PhoneService.parse(t) ??
+            CommandService.parse(t, hindi: chat.locale == 'hi_IN');
+
+    if (cmd != null) {
+      chat.addLocal(t, cmd.reply as String);
+      await _runCommand(cmd);
+      return;
+    }
+
+    final reply = await chat.sendMessage(t, useTools: true);
+    if (_cancelled) return;
+    if (reply.isEmpty) {
+      await stop();
+      return;
+    }
+    final action = chat.action;
+    if (action != null) {
+      await _runCommand(action);
+      return;
+    }
+
+    orb = OrbState.speaking;
+    transcript = reply;
+    notifyListeners();
+
+    await _say(reply);
+    if (_cancelled) return;
+
+    if (handsFree) {
+      await _listen();
+    } else {
+      await stop();
+    }
+  }
+
+  Future<void> stop() async {
+    _cancelled = true;
+    _pending = null;
+    _wakeActive = false;
+    await voice.stopAll();
+    orb = OrbState.idle;
+    transcript = '';
+    notifyListeners();
+    if (wakeMode && !_bgPaused) {
+      Future.delayed(const Duration(milliseconds: 500), _startWake);
+    }
   }
 }
