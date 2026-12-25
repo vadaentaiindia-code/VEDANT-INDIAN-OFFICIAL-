@@ -22,6 +22,19 @@ class SettingsScreen extends StatelessWidget {
         child: Text(t, style: label(size: 11)),
       );
 
+  Future<void> _background(
+      BuildContext context, AssistantState av, bool v) async {
+    final r = await av.setBackgroundWake(v);
+    if (r == 'ok' || !context.mounted) return;
+    final msg = r == 'mic'
+        ? 'Mic ki permission dijiye, phir switch dobara on karein.'
+        : r == 'overlay'
+            ? '"Display over other apps" me VEDANT AI on karein, wapas aakar switch dobara on karein.'
+            : 'Background sunna chalu nahi ho paya.';
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 6)));
+  }
+
   Future<void> _test(BuildContext context, ChatState chat) async {
     final av = context.read<AssistantState>();
     await av.voice.init();
@@ -292,6 +305,14 @@ class SettingsScreen extends StatelessWidget {
               _switch(Icons.hearing_rounded, 'Wake word',
                   'App khuli ho to "Jarvis" ya "Friday" bolke jagao',
                   av.wakeMode, av.setWakeMode, a.c1),
+              const SizedBox(height: 10),
+              _switch(
+                  Icons.mic_rounded,
+                  'Screen band ho tab bhi suno',
+                  '"Vedant" bolne par phone jagega. Battery zyada lagegi.',
+                  av.background,
+                  (v) => _background(context, av, v),
+                  a.c1),
               _sec('AWAAZ  ·  ${a.name.toUpperCase()}'),
               _pad(GlassCard(
                 radius: AppRadius.card,
