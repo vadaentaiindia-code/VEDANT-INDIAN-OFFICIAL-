@@ -2,7 +2,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_launcher.dart';
 import 'clock_service.dart';
 import 'command_service.dart';
+import 'info_service.dart';
 import 'phone_service.dart';
+import 'reminder_service.dart';
 import 'social_service.dart';
 
 /// AI agent: Gemini tay karta hai kaunse kaam karne hain, ye class unhe chalati hai.
@@ -24,8 +26,14 @@ class AgentService {
     final n = DateTime.now();
     final hh = n.hour.toString().padLeft(2, '0');
     final mm = n.minute.toString().padLeft(2, '0');
+    const week = [
+      'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+      'Sunday',
+    ];
     return 'You can control this Android phone with the provided tools. '
-        'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}. '
+        'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}, ${week[n.weekday - 1]}. '
+        'For "remind me" requests use set_reminder; if the date or time is missing, ask for it. '
+        'For battery, time, date, storage or saved reminders use phone_info. '
         'When the user asks for a phone action, call the tools, one call per action, in the order asked. '
         'Never say that you did something unless you call the tool for it. '
         'Call or message only when the user clearly asks. If a name or message is missing, ask for it. '
@@ -82,6 +90,17 @@ class AgentService {
             'set_alarm',
             'Set an alarm within the next 24 hours.',
             {'hour': _int('0-23'), 'minute': _int('0-59')}),
+        _tool('set_reminder', 'Remind the user of something on any future date.', {
+          'title': _str('What to remind, short'),
+          'date': _str('YYYY-MM-DD'),
+          'time': _str('HH:MM, 24-hour'),
+        }),
+        _tool('cancel_reminder', 'Delete saved reminders.', {
+          'title': _str('Words from the reminder title, or "all"'),
+        }),
+        _tool('phone_info', 'Read information from this phone.', {
+          'what': _enum(['battery', 'time', 'date', 'storage', 'reminders'])
+        }),
         _tool('set_timer', 'Start a countdown timer.',
             {'seconds': _int('Total seconds')}),
         _tool('torch', 'Turn the flashlight on or off.', {
@@ -143,6 +162,7 @@ class AgentService {
     final clock = <_Step>[];
     final screen = <_Step>[];
     final problems = <String>[];
+    final answers = <String>[];
     var confirm = false;
 
     void add(List<_Step> list, String label, ClockCmd? cmd) {
@@ -176,6 +196,41 @@ class AgentService {
           if (h == null || h < 0 || h > 23 || m < 0 || m > 59) break;
           add(clock, '$h:${m.toString().padLeft(2, '0')} ka alarm',
               ClockService.alarmAt(h, m));
+          break;
+        case 'set_reminder':
+          final title = s('title');
+          final at = DateTime.tryParse('${s('date')} ${s('time')}');
+          if (title.isEmpty || at == null) break;
+          if (!at.isAfter(DateTime.now())) {
+            problems.add('"$title" ka time nikal gaya hai.');
+            break;
+          }
+          add(quiet, '${ReminderService.when(at)} "$title" yaad dilana',
+              ClockCmd('', () => ReminderService.add(at, title)));
+          break;
+        case 'cancel_reminder':
+          final q = s('title').toLowerCase();
+          if (q.isEmpty) break;
+          final found = [
+            for (final r in await ReminderService.list())
+              if (q == 'all' || r.title.toLowerCase().contains(q)) r
+          ];
+          if (found.isEmpty) {
+            problems.add('Aisa koi reminder nahi mila.');
+            break;
+          }
+          confirm = true;
+          add(
+              quiet,
+              '${found.length} reminder hatana (${found.map((r) => r.title).take(3).join(', ')})',
+              ClockCmd('', () async {
+                for (final r in found) {
+                  await ReminderService.remove(r.id);
+                }
+              }));
+          break;
+        case 'phone_info':
+          answers.add(await InfoService.read(s('what')));
           break;
         case 'set_timer':
           final sec = i('seconds');
@@ -253,15 +308,17 @@ class AgentService {
       problems.add('Ek baar me ek hi app khol sakta hoon, baaki baad me boliye.');
     }
     if (steps.isEmpty) {
+      final said = [...answers, ...problems];
       return ClockCmd(
-          problems.isEmpty
+          said.isEmpty
               ? 'Ye kaam samajh nahi aaya, dobara boliye.'
-              : problems.join(' '),
+              : said.join(' '),
           () async {});
     }
 
     final list = steps.map((s) => s.label).join(', ');
     final reply = [
+      ...answers,
       confirm ? 'Ye karunga: $list.' : 'Theek hai: $list.',
       ...problems,
       if (confirm) 'Haan ya cancel bolo.',
