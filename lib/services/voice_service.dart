@@ -325,6 +325,7 @@ class VoiceService {
     double rate = 0.5,
     double pitch = 1.0,
     String? voiceName,
+    bool onDevice = false, // true: text internet par nahi bheja jaata
   }) async {
     final id = ++_speakId;
     try {
@@ -337,7 +338,8 @@ class VoiceService {
     final clean = _prep(text);
     if (clean.isEmpty) return;
 
-    final deviceOnly = (voiceName != null && voiceName.isNotEmpty) ||
+    final deviceOnly = onDevice ||
+        (voiceName != null && voiceName.isNotEmpty) ||
         !useGemini ||
         ApiKey.value.isEmpty ||
         DateTime.now().isBefore(_gemOffUntil);
