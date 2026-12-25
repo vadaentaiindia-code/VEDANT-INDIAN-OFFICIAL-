@@ -26,7 +26,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   static const _wakeWords = [
     'jarvis', 'jarvas', 'jarvish', 'friday', 'vedant', 'vedanta', 'vedaant',
     'जार्विस', 'जारविस', 'जर्विस', 'फ्राइडे', 'फ्राईडे', 'फ्रायडे',
-    'वेदांत', 'वेदान्त',
+    'वेदांत', 'वेदान्त', 'वेदांता',
   ];
 
   static const Map<String, String> _agentVoices = {
@@ -91,10 +91,6 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       handsFree = p.getBool('handsFree') ?? false;
       wakeMode = p.getBool('wakeMode') ?? false;
       background = p.getBool('bgWake') ?? false;
-      // phone restart ke baad app kholte hi service wapas chalu
-      if (background) {
-        background = await WakeService.start(ask: false) == 'ok';
-      }
       notifyListeners();
       await _onResume();
     } catch (_) {}
@@ -141,8 +137,25 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     return result;
   }
 
+  /// Notification se "Band karo" dabaya ho to switch off, warna service chalu rakho.
+  Future<void> _syncBackground() async {
+    if (!background) return;
+    if (await WakeService.stoppedByUser()) {
+      background = false;
+      try {
+        final p = await SharedPreferences.getInstance();
+        await p.setBool('bgWake', false);
+      } catch (_) {}
+    } else {
+      // phone restart ya system ke band karne ke baad dobara chalu
+      background = await WakeService.start(ask: false) == 'ok';
+    }
+    notifyListeners();
+  }
+
   /// App samne aaya: background se jagaya gaya ho to turant sunna shuru.
   Future<void> _onResume() async {
+    await _syncBackground();
     if (await WakeService.consumeWake()) {
       if (_wakeActive) {
         _wakeActive = false;
@@ -179,18 +192,28 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   String _strip(String t) {
-    var s = t;
     final l = t.toLowerCase();
-    for (final w in _wakeWords) {
-      final i = l.indexOf(w);
-      if (i >= 0) {
-        s = t.substring(0, i) + t.substring(i + w.length);
-        break;
+    String? best;
+    var at = -1;
+    // "friday" din ka naam bhi hai: koi aur naam ho to wahi hatao
+    for (final friday in [false, true]) {
+      for (final w in _wakeWords) {
+        if ((w.startsWith('fr') || w.startsWith('फ्र')) != friday) continue;
+        final i = l.indexOf(w);
+        if (i < 0) continue;
+        // sabse pehle wala, aur "vedanta" jaisa lamba roop poora
+        if (best == null || i < at || (i == at && w.length > best.length)) {
+          best = w;
+          at = i;
+        }
       }
+      if (best != null) break;
     }
+    var s = t;
+    if (best != null) s = t.substring(0, at) + t.substring(at + best.length);
     return s
         .replaceFirst(
-            RegExp(r'^[\s,]*(hey|hi|ok|okay|हे|ओके)?[\s,]*',
+            RegExp(r'^[\s,]*((hey|hi|ok|okay|हे|ओके)(?=[\s,]|$))?[\s,]*',
                 caseSensitive: false),
             '')
         .trim();
@@ -341,16 +364,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _answerPending(String t) async {
     final cmd = _pending;
     _pending = null;
-    final words = t.toLowerCase().split(RegExp(r'[\s,.!?]+'));
-    const yes = {
-      'haan', 'han', 'ha', 'yes', 'ok', 'okay', 'bhejo', 'kardo', 'theek',
-      'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो',
-    };
-    const no = {
-      'cancel', 'nahi', 'nahin', 'no', 'mat', 'रद्द', 'नहीं', 'कैंसल', 'मत',
-    };
-    final isNo = words.any(no.contains);
-    final isYes = !isNo && words.any(yes.contains);
+    // sirf saaf "haan" par hi call/message ho; "ok ruko" par nahi
+    final isYes = AgentService.yesNo(t) == true;
 
     final msg = isYes ? 'Theek hai.' : 'Cancel kar diya.';
     orb = OrbState.speaking;
