@@ -20,6 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.4'
           cache: true
 
       - uses: actions/cache@v4
@@ -60,6 +61,9 @@ jobs:
               <uses-permission android:name="android.permission.CALL_PHONE"/>
               <uses-permission android:name="android.permission.READ_CONTACTS"/>
               <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>
               <queries>
                 <package android:name="com.whatsapp"/>
@@ -176,12 +180,55 @@ jobs:
           echo "$PKGLINE" > "$MA"
           cat >> "$MA" <<'EOF'
 
+          import android.Manifest
           import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.SystemClock
+          import android.provider.Settings
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
 
           class MainActivity : FlutterActivity() {
+              // app samne ho to background service mic chhod deti hai
+              override fun onStart() {
+                  super.onStart()
+                  VedantWakeService.appVisible = true
+                  VedantWakeService.instance?.release()
+              }
+
+              override fun onStop() {
+                  VedantWakeService.appVisible = false
+                  VedantWakeService.instance?.listenLater()
+                  super.onStop()
+              }
+
+              private fun startWake(ask: Boolean): String {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      if (ask) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71)
+                      return "mic"
+                  }
+                  if (!Settings.canDrawOverlays(this)) {
+                      if (ask) {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      }
+                      return "overlay"
+                  }
+                  if (ask && Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 72)
+                  }
+                  return try {
+                      val service = Intent(this, VedantWakeService::class.java)
+                      if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+                      "ok"
+                  } catch (e: Exception) {
+                      "error"
+                  }
+              }
+
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                   super.configureFlutterEngine(flutterEngine)
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vedant/accessibility")
@@ -204,6 +251,16 @@ jobs:
                                   val launch = if (name == null) null else packageManager.getLaunchIntentForPackage(name)
                                   if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                   result.success(launch != null)
+                              }
+                              "startWake" -> result.success(startWake(call.argument<Boolean>("ask") ?: false))
+                              "stopWake" -> {
+                                  stopService(Intent(this, VedantWakeService::class.java))
+                                  result.success(null)
+                              }
+                              "consumeWake" -> {
+                                  val at = VedantWakeService.wakeAt
+                                  VedantWakeService.wakeAt = 0L
+                                  result.success(at > 0L && SystemClock.elapsedRealtime() - at < 60000L)
                               }
                               else -> result.notImplemented()
                           }
@@ -249,6 +306,316 @@ jobs:
           s = s.replace('</application>', svc, 1)
           open(p, 'w').write(s)
           EOF
+
+      - name: Wake word service banao
+        run: |
+          MA=$(find android/app/src/main -name MainActivity.kt | head -1)
+          DIR=$(dirname "$MA")
+          PKGLINE=$(grep -m1 '^package ' "$MA")
+
+          echo "$PKGLINE" > "$DIR/VedantWakeService.kt"
+          cat >> "$DIR/VedantWakeService.kt" <<'EOF'
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.SystemClock
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import org.vosk.Model
+          import org.vosk.Recognizer
+          import org.vosk.android.RecognitionListener
+          import org.vosk.android.SpeechService
+          import org.vosk.android.StorageService
+
+          class VedantWakeService : Service(), RecognitionListener {
+              companion object {
+                  var instance: VedantWakeService? = null
+                  var appVisible = false
+                  var wakeAt = 0L
+                  private const val CHANNEL = "vedant_wake"
+                  private const val STOP = "vedant.STOP_WAKE"
+              }
+
+              private val handler = Handler(Looper.getMainLooper())
+              private val retry = Runnable { listen() }
+              private var words = listOf<String>()
+              private var model: Model? = null
+              private var recognizer: Recognizer? = null
+              private var speech: SpeechService? = null
+              private var loading = false
+              private var destroyed = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  instance = this
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent?.action == STOP) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  try {
+                      showNotification()
+                  } catch (e: Exception) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  loadModel()
+                  return START_NOT_STICKY
+              }
+
+              private fun showNotification() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(
+                          NotificationChannel(CHANNEL, "Wake word", NotificationManager.IMPORTANCE_LOW)
+                      )
+                  }
+                  val stop = PendingIntent.getService(
+                      this, 0, Intent(this, VedantWakeService::class.java).setAction(STOP),
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+                  val notification = builder
+                      .setContentTitle("VEDANT AI sun raha hai")
+                      .setContentText("\"Vedant\" bolkar jagaiye")
+                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setOngoing(true)
+                      .addAction(Notification.Action.Builder(0, "Band karo", stop).build())
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                  } else {
+                      startForeground(41, notification)
+                  }
+              }
+
+              private fun loadModel() {
+                  if (model != null || loading) return
+                  loading = true
+                  StorageService.unpack(this, "model-hi", "model", { loaded: Model ->
+                      if (destroyed) {
+                          loaded.close()
+                      } else {
+                          model = loaded
+                          words = assets.open("wake_words.txt").bufferedReader().readLines().filter { it.isNotBlank() }
+                          listen()
+                      }
+                  }, { _ -> stopSelf() })
+              }
+
+              fun listenLater() {
+                  handler.removeCallbacks(retry)
+                  handler.postDelayed(retry, 1500)
+              }
+
+              private fun listen() {
+                  handler.removeCallbacks(retry)
+                  val m = model ?: return
+                  if (destroyed || appVisible || speech != null) return
+                  try {
+                      val grammar = JSONArray(words + "[unk]").toString()
+                      val r = Recognizer(m, 16000.0f, grammar)
+                      val s = SpeechService(r, 16000.0f)
+                      recognizer = r
+                      speech = s
+                      s.startListening(this)
+                  } catch (e: Exception) {
+                      release()
+                      handler.postDelayed(retry, 3000)
+                  }
+              }
+
+              fun release() {
+                  handler.removeCallbacks(retry)
+                  speech?.cancel()
+                  speech?.shutdown()
+                  speech = null
+                  recognizer?.close()
+                  recognizer = null
+              }
+
+              private fun check(json: String?, key: String) {
+                  if (speech == null || json == null) return
+                  val text = try {
+                      JSONObject(json).optString(key)
+                  } catch (e: Exception) {
+                      ""
+                  }
+                  if (words.any { text.contains(it) }) wake()
+              }
+
+              private fun wake() {
+                  release()
+                  wakeAt = SystemClock.elapsedRealtime()
+                  try {
+                      startActivity(Intent(this, VedantWakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (e: Exception) {
+                      wakeAt = 0L
+                  }
+                  // app na khule to dobara sunna shuru
+                  handler.postDelayed(retry, 20000)
+              }
+
+              override fun onPartialResult(hypothesis: String?) {
+                  check(hypothesis, "partial")
+              }
+
+              override fun onResult(hypothesis: String?) {
+                  check(hypothesis, "text")
+              }
+
+              override fun onFinalResult(hypothesis: String?) {}
+
+              override fun onError(exception: Exception?) {
+                  release()
+                  handler.postDelayed(retry, 3000)
+              }
+
+              override fun onTimeout() {}
+
+              override fun onDestroy() {
+                  destroyed = true
+                  release()
+                  model?.close()
+                  model = null
+                  if (instance === this) instance = null
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+          echo "$PKGLINE" > "$DIR/VedantWakeActivity.kt"
+          cat >> "$DIR/VedantWakeActivity.kt" <<'EOF'
+
+          import android.app.Activity
+          import android.app.KeyguardManager
+          import android.content.Intent
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.WindowManager
+
+          // Screen jagata hai; phone lock ho to pehle unlock maangta hai.
+          class VedantWakeActivity : Activity() {
+              private var asked = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (Build.VERSION.SDK_INT >= 27) {
+                      setShowWhenLocked(true)
+                      setTurnScreenOn(true)
+                  } else {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  if (asked) return
+                  asked = true
+                  val keyguard = getSystemService(KeyguardManager::class.java)
+                  if (Build.VERSION.SDK_INT >= 26 && keyguard.isKeyguardLocked) {
+                      keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                          override fun onDismissSucceeded() {
+                              openApp()
+                          }
+
+                          override fun onDismissCancelled() {
+                              finish()
+                          }
+
+                          override fun onDismissError() {
+                              finish()
+                          }
+                      })
+                  } else {
+                      openApp()
+                  }
+              }
+
+              private fun openApp() {
+                  val launch = packageManager.getLaunchIntentForPackage(packageName)
+                  if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  finish()
+              }
+          }
+          EOF
+
+          cat > android/app/proguard-rules.pro <<'EOF'
+          -keep class com.sun.jna.** { *; }
+          -keepclassmembers class * extends com.sun.jna.** { public *; }
+          -keep class org.vosk.** { *; }
+          -dontwarn java.awt.**
+          EOF
+
+          cat >> android/app/build.gradle.kts <<'EOF'
+
+          android {
+              buildTypes {
+                  getByName("release") {
+                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                  }
+              }
+          }
+
+          dependencies {
+              implementation("net.java.dev.jna:jna:5.18.1@aar")
+              implementation("com.alphacephei:vosk-android:0.3.75@aar")
+          }
+          EOF
+
+          python3 - <<'EOF'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          extra = '''<service
+                  android:name=".VedantWakeService"
+                  android:foregroundServiceType="microphone"
+                  android:exported="false"/>
+              <activity
+                  android:name=".VedantWakeActivity"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                  android:taskAffinity=""
+                  android:excludeFromRecents="true"
+                  android:exported="false"/>
+          </application>'''
+          s = s.replace('</application>', extra, 1)
+          open(p, 'w').write(s)
+          EOF
+
+      # Offline Hindi speech model (Apache 2.0), sirf "Vedant" pehchanne ke liye
+      - name: Wake word model lao
+        run: |
+          M=vosk-model-small-hi-0.22
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o "$M.zip" "https://alphacephei.com/vosk/models/$M.zip"
+          unzip -q "$M.zip"
+          python3 -m venv voskenv
+          voskenv/bin/pip install -q vosk
+          voskenv/bin/python - <<'EOF'
+          from vosk import Model
+          m = Model('vosk-model-small-hi-0.22')
+          ok = [p for p in ['वेदांत', 'वेदान्त', 'वेदांता', 'वेद अंत']
+                if all(m.vosk_model_find_word(w) >= 0 for w in p.split())]
+          print('Wake words:', ok)
+          assert ok, 'wake word model me nahi mila'
+          open('wake_words.txt', 'w', encoding='utf-8').write('\n'.join(ok) + '\n')
+          EOF
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p android/app/src/main/assets
+          cp -r "$RUNNER_TEMP/$M" android/app/src/main/assets/model-hi
+          echo "$M" > android/app/src/main/assets/model-hi/uuid
+          cp "$RUNNER_TEMP/wake_words.txt" android/app/src/main/assets/
 
       - name: Impeller band karo (black screen fix)
         run: |
