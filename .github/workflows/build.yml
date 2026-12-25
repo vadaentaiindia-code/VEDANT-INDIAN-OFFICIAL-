@@ -64,6 +64,9 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>
               <queries>
                 <package android:name="com.whatsapp"/>
@@ -181,10 +184,15 @@ jobs:
           cat >> "$MA" <<'EOF'
 
           import android.Manifest
+          import android.app.NotificationManager
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.net.Uri
+          import android.os.BatteryManager
           import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.os.StatFs
           import android.os.SystemClock
           import android.provider.Settings
           import io.flutter.embedding.android.FlutterActivity
@@ -192,6 +200,24 @@ jobs:
           import io.flutter.plugin.common.MethodChannel
 
           class MainActivity : FlutterActivity() {
+              // power/home button se "assistant" ke roop me khula ho to turant suno
+              private fun checkAssist(intent: Intent?) {
+                  if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+                  if (intent.action == Intent.ACTION_ASSIST) {
+                      VedantWakeService.wakeAt = SystemClock.elapsedRealtime()
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  if (savedInstanceState == null) checkAssist(intent)
+                  super.onCreate(savedInstanceState)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  checkAssist(intent)
+                  super.onNewIntent(intent)
+              }
+
               // app samne ho to background service mic chhod deti hai
               override fun onStart() {
                   super.onStart()
@@ -261,6 +287,52 @@ jobs:
                               "wakeStopped" -> result.success(
                                   getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
                               )
+                              "battery" -> {
+                                  val battery = getSystemService(BatteryManager::class.java)
+                                  result.success(
+                                      mapOf(
+                                          "level" to battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                                          "charging" to battery.isCharging
+                                      )
+                                  )
+                              }
+                              "storage" -> {
+                                  val disk = StatFs(Environment.getDataDirectory().path)
+                                  result.success(mapOf("free" to disk.availableBytes, "total" to disk.totalBytes))
+                              }
+                              "addReminder" -> {
+                                  val at = call.argument<Number>("at")?.toLong()
+                                  val title = call.argument<String>("title")
+                                  if (at == null || title == null) {
+                                      result.success(false)
+                                  } else {
+                                      VedantReminders.add(this, at, title)
+                                      val notices = getSystemService(NotificationManager::class.java)
+                                      if (Build.VERSION.SDK_INT >= 33 &&
+                                          checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 73)
+                                      } else if (!notices.areNotificationsEnabled()) {
+                                          try {
+                                              startActivity(
+                                                  Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                      .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                              )
+                                          } catch (e: Exception) {
+                                          }
+                                      }
+                                      result.success(true)
+                                  }
+                              }
+                              "listReminders" -> result.success(
+                                  VedantReminders.all(this).map {
+                                      mapOf("id" to it.id, "at" to it.at, "title" to it.title)
+                                  }
+                              )
+                              "removeReminder" -> {
+                                  val id = call.argument<Number>("id")?.toInt()
+                                  if (id != null) VedantReminders.remove(this, id)
+                                  result.success(null)
+                              }
                               "consumeWake" -> {
                                   val at = VedantWakeService.wakeAt
                                   VedantWakeService.wakeAt = 0L
@@ -595,6 +667,164 @@ jobs:
                   android:exported="false"/>
           </application>'''
           s = s.replace('</application>', extra, 1)
+          open(p, 'w').write(s)
+          EOF
+
+      - name: Reminder aur assistant button banao
+        run: |
+          MA=$(find android/app/src/main -name MainActivity.kt | head -1)
+          DIR=$(dirname "$MA")
+          PKGLINE=$(grep -m1 '^package ' "$MA")
+
+          echo "$PKGLINE" > "$DIR/VedantReminders.kt"
+          cat >> "$DIR/VedantReminders.kt" <<'EOF'
+
+          import android.app.AlarmManager
+          import android.app.PendingIntent
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          class Reminder(val id: Int, val at: Long, val title: String)
+
+          // Reminder phone me save rehte hain, restart ke baad dobara lag jaate hain.
+          object VedantReminders {
+              const val FIRE = "vedant.REMIND"
+              private const val PREFS = "vedant_reminders"
+
+              fun all(context: Context): List<Reminder> {
+                  val raw = context.getSharedPreferences(PREFS, 0).getString("list", "[]") ?: "[]"
+                  return try {
+                      val array = JSONArray(raw)
+                      (0 until array.length()).map {
+                          val o = array.getJSONObject(it)
+                          Reminder(o.getInt("id"), o.getLong("at"), o.getString("title"))
+                      }
+                  } catch (e: Exception) {
+                      emptyList()
+                  }
+              }
+
+              private fun save(context: Context, list: List<Reminder>) {
+                  val array = JSONArray()
+                  for (r in list) {
+                      array.put(JSONObject().put("id", r.id).put("at", r.at).put("title", r.title))
+                  }
+                  context.getSharedPreferences(PREFS, 0).edit().putString("list", array.toString()).apply()
+              }
+
+              private fun pending(context: Context, id: Int): PendingIntent =
+                  PendingIntent.getBroadcast(
+                      context, id,
+                      Intent(context, VedantReminderReceiver::class.java).setAction(FIRE).putExtra("id", id),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+
+              fun schedule(context: Context, r: Reminder) {
+                  val alarms = context.getSystemService(AlarmManager::class.java)
+                  val intent = pending(context, r.id)
+                  try {
+                      if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms()) {
+                          alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, intent)
+                      } else {
+                          alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, intent)
+                      }
+                  } catch (e: SecurityException) {
+                      alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, intent)
+                  }
+              }
+
+              fun add(context: Context, at: Long, title: String) {
+                  val list = all(context)
+                  var id = (System.currentTimeMillis() % 1000000000L).toInt()
+                  while (list.any { it.id == id }) id++
+                  val r = Reminder(id, at, title)
+                  save(context, list + r)
+                  schedule(context, r)
+              }
+
+              fun remove(context: Context, id: Int) {
+                  context.getSystemService(AlarmManager::class.java).cancel(pending(context, id))
+                  save(context, all(context).filter { it.id != id })
+              }
+          }
+          EOF
+
+          echo "$PKGLINE" > "$DIR/VedantReminderReceiver.kt"
+          cat >> "$DIR/VedantReminderReceiver.kt" <<'EOF'
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+
+          class VedantReminderReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  if (intent.action != VedantReminders.FIRE) {
+                      // phone restart ya app update ke baad
+                      for (r in VedantReminders.all(context)) VedantReminders.schedule(context, r)
+                      return
+                  }
+                  val id = intent.getIntExtra("id", 0)
+                  val reminder = VedantReminders.all(context).firstOrNull { it.id == id } ?: return
+
+                  val notices = context.getSystemService(NotificationManager::class.java)
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      notices.createNotificationChannel(
+                          NotificationChannel("vedant_reminder", "Reminder", NotificationManager.IMPORTANCE_HIGH)
+                      )
+                  }
+                  val builder = if (Build.VERSION.SDK_INT >= 26) {
+                      Notification.Builder(context, "vedant_reminder")
+                  } else {
+                      Notification.Builder(context).setDefaults(Notification.DEFAULT_ALL)
+                          .setPriority(Notification.PRIORITY_HIGH)
+                  }
+                  val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                  if (open != null) {
+                      builder.setContentIntent(
+                          PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE)
+                      )
+                  }
+                  notices.notify(
+                      id,
+                      builder.setContentTitle("Yaad dilana")
+                          .setContentText(reminder.title)
+                          .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                          .setAutoCancel(true)
+                          .build()
+                  )
+                  VedantReminders.remove(context, id)
+              }
+          }
+          EOF
+
+          python3 - <<'EOF'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          assist = '''    <intent-filter>
+                      <action android:name="android.intent.action.ASSIST"/>
+                      <category android:name="android.intent.category.DEFAULT"/>
+                  </intent-filter>
+              </activity>'''
+          assert '</activity>' in s
+          s = s.replace('</activity>', assist, 1)
+          receiver = '''<receiver
+                  android:name=".VedantReminderReceiver"
+                  android:exported="false">
+                  <intent-filter>
+                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                      <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                  </intent-filter>
+              </receiver>
+          </application>'''
+          s = s.replace('</application>', receiver, 1)
           open(p, 'w').write(s)
           EOF
 
