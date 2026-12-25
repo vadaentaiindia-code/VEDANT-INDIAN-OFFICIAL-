@@ -114,11 +114,11 @@ class AgentService {
   static bool? yesNo(String text) {
     const yes = {
       'haan', 'han', 'ha', 'yes', 'ok', 'okay', 'bhejo', 'kardo', 'theek',
-      'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो',
+      'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो', 'bilkul', 'sure', 'बिल्कुल',
     };
     const filler = {
       'ji', 'kar', 'karo', 'do', 'de', 'bhej', 'hai', 'जी', 'कर', 'करो', 'दो',
-      'दे', 'भेज', 'है',
+      'दे', 'भेज', 'है', 'call', 'lagao', 'laga', 'please', 'कॉल', 'लगाओ', 'लगा',
     };
     const no = {
       'cancel', 'nahi', 'nahin', 'no', 'mat', 'रद्द', 'नहीं', 'कैंसल', 'मत',
@@ -128,7 +128,7 @@ class AgentService {
         .split(RegExp(r'[\s,.!?।]+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    if (words.isEmpty || words.length > 4) return null;
+    if (words.isEmpty || words.length > 5) return null;
     if (words.any(no.contains)) return false;
     if (words.any(yes.contains) &&
         words.every((w) => yes.contains(w) || filler.contains(w))) {
