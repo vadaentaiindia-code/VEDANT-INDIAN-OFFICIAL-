@@ -7,6 +7,7 @@ import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/info_service.dart';
 import '../services/phone_service.dart';
+import '../services/screen_service.dart';
 import '../services/social_service.dart';
 import '../services/voice_service.dart';
 import '../services/wake_service.dart';
@@ -50,6 +51,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   bool _cancelled = false;
   bool _bgPaused = false;
   dynamic _pending;
+  bool _screenTask = false; // screen ka kaam: app peeche jaane par mat roko
+  int _run = 0;
 
   bool get wakeListening => _wakeActive;
 
@@ -158,6 +161,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _onResume() async {
     await _syncBackground();
     if (await WakeService.consumeWake()) {
+      // screen padhte waqt "Vedant" bola: padhna rok kar suno
+      if (_screenTask) {
+        _screenTask = false;
+        await stop();
+      }
       if (_wakeActive) {
         _wakeActive = false;
         await voice.stopAll();
@@ -180,7 +188,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         voice.stopAll();
         notifyListeners();
       }
-      if (orb != OrbState.idle) stop();
+      if (orb != OrbState.idle && !_screenTask) stop();
     } else if (s == AppLifecycleState.resumed) {
       _bgPaused = false;
       _onResume();
@@ -405,6 +413,32 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await stop();
   }
 
+  Future<void> _runScreen(String heard, String action) async {
+    final run = _run;
+    _screenTask = true;
+    final r = await ScreenService.run(action);
+    if (run != _run) return;
+    chat.addLocal(heard, r.shown);
+    orb = OrbState.speaking;
+    transcript = r.shown;
+    notifyListeners();
+    if (r.content.isNotEmpty) {
+      // screen ki baatein phone ki awaaz me, cloud awaaz me nahi
+      final slot = VoiceStudio.slotForAgent(chat.agent);
+      final c = slot == null ? null : VoiceStudio.instance.cfg(slot);
+      await voice.speak(r.content,
+          rate: c?.rate ?? _rate,
+          pitch: c?.pitch ?? _pitch,
+          voiceName: c?.voice,
+          onDevice: true);
+    } else if (r.say.isNotEmpty) {
+      await _say(r.say);
+    }
+    if (run != _run) return;
+    _screenTask = false;
+    await stop();
+  }
+
   Future<void> _handleFinal(String text) async {
     if (_cancelled) return;
     final t = text.trim();
@@ -424,6 +458,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     transcript = t;
     orb = OrbState.thinking;
     notifyListeners();
+
+    // screen padho, scroll, back, home
+    final screen = ScreenService.match(t);
+    if (screen != null) {
+      await _runScreen(t, screen);
+      return;
+    }
 
     // battery, time, reminder list, good morning / good night
     final info = await InfoService.command(t);
@@ -477,6 +518,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> stop() async {
+    _run++;
+    _screenTask = false;
     _cancelled = true;
     _pending = null;
     _wakeActive = false;
