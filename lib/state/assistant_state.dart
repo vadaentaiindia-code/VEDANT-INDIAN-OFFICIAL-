@@ -389,12 +389,12 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _runCommand(dynamic cmd) async {
     final String cmdReply = cmd.reply as String;
-    orb = OrbState.speaking;
-    transcript = cmdReply;
-    notifyListeners();
-    await _say(cmdReply);
-    if (_cancelled) return;
     if (SocialService.needsConfirm(cmdReply)) {
+      orb = OrbState.speaking;
+      transcript = cmdReply;
+      notifyListeners();
+      await _say(cmdReply);
+      if (_cancelled) return;
       _pending = cmd;
       await _listen();
       return;
@@ -403,8 +403,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       // Action pehle chalao; success tabhi bolo jab platform ne action accept kiya ho.
       await cmd.run();
       if (_cancelled) return;
-      transcript = cmdReply;
       orb = OrbState.speaking;
+      transcript = cmdReply;
       notifyListeners();
       await _say(cmdReply);
     } catch (_) {
