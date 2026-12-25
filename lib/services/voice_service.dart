@@ -348,7 +348,9 @@ class VoiceService {
       _gemOffUntil = DateTime.now().add(const Duration(seconds: 45));
     }
     if (id != _speakId) return;
-    await _deviceSpeak(text, rate, pitch, voiceName);
+    // phone ki awaaz "*" aur "#" ko bolkar na padhe
+    await _deviceSpeak(
+        text.replaceAll(RegExp(r'[*#`~]'), ' '), rate, pitch, voiceName);
   }
 
   Future<void> _deviceSpeak(
