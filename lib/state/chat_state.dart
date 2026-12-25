@@ -7,6 +7,7 @@ import '../services/agent_service.dart';
 import '../services/clock_service.dart';
 import '../services/error_text.dart';
 import '../services/gemini_service.dart';
+import '../services/info_service.dart';
 import '../services/social_service.dart';
 
 class ChatState extends ChangeNotifier {
@@ -236,6 +237,17 @@ class ChatState extends ChangeNotifier {
         if (answer) await _runAction(waiting);
         return;
       }
+    }
+
+    final info = await InfoService.command(t);
+    if (info != null) {
+      addLocal(t, info.reply);
+      if (SocialService.needsConfirm(info.reply)) {
+        _pendingTyped = info;
+      } else {
+        await _runAction(info);
+      }
+      return;
     }
 
     await sendMessage(t, useTools: true);
