@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
   workflow_dispatch:
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
       - name: Android platform banao
         run: |
           flutter create --platforms=android --project-name jarvis_app .
-          rm -rf test
+          rm -f test/widget_test.dart
 
       - name: Manifest me permissions jodo
         run: |
@@ -894,6 +894,12 @@ jobs:
           EOF
 
       - run: flutter pub get
+
+      - name: Flutter static analysis
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Flutter unit tests
+        run: flutter test --no-pub
 
       # assets/icon.png se app ka icon banao
       - name: App icon lagao
