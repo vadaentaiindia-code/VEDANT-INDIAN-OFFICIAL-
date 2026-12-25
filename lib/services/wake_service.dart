@@ -20,6 +20,15 @@ class WakeService {
     } catch (_) {}
   }
 
+  /// true jab notification se "Band karo" dabaya gaya ho.
+  static Future<bool> stoppedByUser() async {
+    try {
+      return await _ch.invokeMethod<bool>('wakeStopped') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// true jab app "Vedant" sunkar khula ho.
   static Future<bool> consumeWake() async {
     try {
