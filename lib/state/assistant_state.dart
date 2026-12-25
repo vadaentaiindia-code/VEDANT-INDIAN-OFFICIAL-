@@ -8,6 +8,7 @@ import '../services/command_service.dart';
 import '../services/phone_service.dart';
 import '../services/social_service.dart';
 import '../services/voice_service.dart';
+import '../services/wake_service.dart';
 import 'chat_state.dart';
 import 'voice_studio.dart';
 
@@ -43,6 +44,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   String transcript = '';
   bool handsFree = false;
   bool wakeMode = false;
+  bool background = false;
   bool _wakeActive = false;
   bool _cancelled = false;
   bool _bgPaused = false;
@@ -88,8 +90,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       final p = await SharedPreferences.getInstance();
       handsFree = p.getBool('handsFree') ?? false;
       wakeMode = p.getBool('wakeMode') ?? false;
+      background = p.getBool('bgWake') ?? false;
+      // phone restart ke baad app kholte hi service wapas chalu
+      if (background) {
+        background = await WakeService.start(ask: false) == 'ok';
+      }
       notifyListeners();
-      if (wakeMode) _startWake();
+      await _onResume();
     } catch (_) {}
   }
 
@@ -118,6 +125,38 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<String> setBackgroundWake(bool v) async {
+    var result = 'ok';
+    if (v) {
+      result = await WakeService.start(ask: true);
+    } else {
+      await WakeService.stop();
+    }
+    background = v && result == 'ok';
+    notifyListeners();
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('bgWake', background);
+    } catch (_) {}
+    return result;
+  }
+
+  /// App samne aaya: background se jagaya gaya ho to turant sunna shuru.
+  Future<void> _onResume() async {
+    if (await WakeService.consumeWake()) {
+      if (_wakeActive) {
+        _wakeActive = false;
+        await voice.stopAll();
+      }
+      if (orb != OrbState.idle) return;
+      if (!await voice.init()) return;
+      _cancelled = false;
+      await _greet();
+      return;
+    }
+    if (wakeMode && orb == OrbState.idle) await _startWake();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused) {
@@ -130,7 +169,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (orb != OrbState.idle) stop();
     } else if (s == AppLifecycleState.resumed) {
       _bgPaused = false;
-      if (wakeMode && orb == OrbState.idle) _startWake();
+      _onResume();
     }
   }
 
