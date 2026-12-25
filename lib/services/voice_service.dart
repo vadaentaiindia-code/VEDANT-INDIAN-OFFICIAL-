@@ -311,9 +311,17 @@ class VoiceService {
     });
     try {
       await _player.play(BytesSource(bytes, mimeType: 'audio/wav'));
-      await done.future.timeout(const Duration(seconds: 180), onTimeout: () {});
-    } catch (_) {
+      await done.future.timeout(const Duration(seconds: 180));
+    } on TimeoutException {
+      try {
+        await _player.stop();
+      } catch (_) {}
       await sub.cancel();
+      lastTtsError = 'Gemini audio playback timed out';
+      return false;
+    } catch (e) {
+      await sub.cancel();
+      lastTtsError = 'Gemini audio playback failed: $e';
       return false;
     }
     await sub.cancel();
