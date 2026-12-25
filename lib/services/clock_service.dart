@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:android_intent_plus/android_intent.dart';
+import 'reminder_service.dart';
 
 class ClockCmd {
   final String reply;
@@ -46,6 +47,11 @@ class ClockService {
         .hasMatch(t);
   }
 
+  /// "yaad dilana" wale vakya ko call/app wale parser na pakdein.
+  static bool isReminder(String t) =>
+      RegExp(r'yaad\s+dil|याद\s+दिल|remind|रिमाइंडर', caseSensitive: false)
+          .hasMatch(t);
+
   static String _two(int n) => n.toString().padLeft(2, '0');
 
   static ClockCmd? _reminder(String input) {
@@ -62,19 +68,36 @@ class ClockService {
     if (command == null) return null;
 
     final body = text.substring(0, command.start).trim();
+    ClockCmd help(String reply) => ClockCmd(reply, () async {});
+    ClockCmd remind(DateTime at, String title) => ClockCmd(
+        'Theek hai, ${ReminderService.when(at)} "$title" yaad dilaunga.',
+        () => ReminderService.add(at, title));
+
+    // "10 minute baad paani peena yaad dilana"
+    final soon = RegExp(
+      r'^(\d{1,3})\s*(minutes?|mins?|minat|मिनट|hours?|hr|ghante|ghanta|घंटे|घंटा)\s*(?:baad|bad|later|बाद|me|mein|में)[\s,]+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (soon != null) {
+      final n = int.parse(soon.group(1)!);
+      final isHour =
+          RegExp(r'^(h|g|घ)', caseSensitive: false).hasMatch(soon.group(2)!);
+      if (n < 1) return null;
+      return remind(
+          DateTime.now().add(isHour ? Duration(hours: n) : Duration(minutes: n)),
+          soon.group(3)!.trim());
+    }
+
     final match = RegExp(
-      r'(aaj|आज|kal|कल|parson|parso|परसों|परसो)\s+'
+      r'^(aaj|आज|kal|कल|parson|parso|परसों|परसो)\s+'
       r'(?:(subah|सुबह|dopahar|दोपहर|shaam|sham|शाम|raat|रात)\s+)?'
       r'(\d{1,2})(?::(\d{2}))?'
       r'(?:\s*(am|pm))?(?:\s+(?:baje|बजे))?[\s,]+(.+)$',
       caseSensitive: false,
     ).firstMatch(body);
 
-    ClockCmd help(String reply) => ClockCmd(reply, () async {});
-
-    if (match == null) {
-      return help('Aise bolo: Kal subah 5 baje dawai yaad dilana.');
-    }
+    // "shukravar ko..." jaise baaki vakya AI agent samjhega
+    if (match == null) return null;
 
     final day = match.group(1)!.toLowerCase();
     final part = match.group(2)?.toLowerCase();
@@ -125,54 +148,7 @@ class ClockService {
       return help('Ye time nikal gaya hai. Aage ka time bolo.');
     }
 
-    final within24 = start.difference(now) < const Duration(hours: 24);
-    final hh = _two(start.hour);
-    final mm = _two(start.minute);
-
-    Future<void> setAlarm() => AndroidIntent(
-          action: 'android.intent.action.SET_ALARM',
-          arguments: <String, dynamic>{
-            'android.intent.extra.alarm.HOUR': start.hour,
-            'android.intent.extra.alarm.MINUTES': start.minute,
-            'android.intent.extra.alarm.MESSAGE': title,
-            'android.intent.extra.alarm.SKIP_UI': true,
-          },
-        ).launch();
-
-    Future<void> openCalendar() => AndroidIntent(
-          action: 'android.intent.action.INSERT',
-          data: 'content://com.android.calendar/events',
-          arguments: <String, dynamic>{
-            'title': title,
-            'beginTime': start.millisecondsSinceEpoch,
-            'endTime':
-                start.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
-          },
-        ).launch();
-
-    if (within24) {
-      return ClockCmd(
-        'Theek hai, $hh:$mm baje $title ka alarm laga raha hoon.',
-        () async {
-          try {
-            await setAlarm();
-          } catch (_) {
-            try {
-              await openCalendar();
-            } catch (_) {}
-          }
-        },
-      );
-    }
-
-    return ClockCmd(
-      'Reminder bana raha hoon. Calendar khule to Save dabao.',
-      () async {
-        try {
-          await openCalendar();
-        } catch (_) {}
-      },
-    );
+    return remind(start, title);
   }
 
   static ClockCmd? _timer(String t) {
