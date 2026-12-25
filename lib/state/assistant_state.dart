@@ -5,6 +5,7 @@ import '../models/voice_profiles.dart';
 import '../services/agent_service.dart';
 import '../services/clock_service.dart';
 import '../services/command_service.dart';
+import '../services/info_service.dart';
 import '../services/phone_service.dart';
 import '../services/social_service.dart';
 import '../services/voice_service.dart';
@@ -424,13 +425,24 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     orb = OrbState.thinking;
     notifyListeners();
 
+    // battery, time, reminder list, good morning / good night
+    final info = await InfoService.command(t);
+    if (_cancelled) return;
+    if (info != null) {
+      chat.addLocal(t, info.reply);
+      await _runCommand(info);
+      return;
+    }
+
     // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
     final dynamic cmd = AgentService.isCompound(t)
         ? null
-        : ClockService.parse(t) ??
-            SocialService.parse(t) ??
-            PhoneService.parse(t) ??
-            CommandService.parse(t, hindi: chat.locale == 'hi_IN');
+        : ClockService.isReminder(t)
+            ? ClockService.parse(t)
+            : ClockService.parse(t) ??
+                SocialService.parse(t) ??
+                PhoneService.parse(t) ??
+                CommandService.parse(t, hindi: chat.locale == 'hi_IN');
 
     if (cmd != null) {
       chat.addLocal(t, cmd.reply as String);
