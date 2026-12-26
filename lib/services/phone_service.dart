@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:android_intent_plus/android_intent.dart';
-import 'package:flutter_media_controller/flutter_media_controller.dart';
 import 'package:torch_light/torch_light.dart';
 import 'package:volume_controller/volume_controller.dart';
 import 'clock_service.dart';
+import 'quick_commands.dart';
 
 class PhoneService {
   static bool _has(String t, List<String> words) =>
@@ -33,7 +33,7 @@ class PhoneService {
       return _torch(t);
     }
 
-    final m = _media(t);
+    final m = QuickCommands.parse(t);
     if (m != null) return m;
 
     if (_has(t, ['volume', 'वॉल्यूम', 'awaaz', 'आवाज़'])) {
@@ -44,8 +44,11 @@ class PhoneService {
     if (_has(t, ['bluetooth', 'ब्लूटूथ'])) {
       return _settings('android.settings.BLUETOOTH_SETTINGS', 'Bluetooth');
     }
-    if (_has(t, ['wifi', 'wi-fi', 'wi fi', 'वाईफाई', 'वाई-फाई'])) {
-      return _settings('android.settings.WIFI_SETTINGS', 'WiFi');
+    if (_has(t, [
+      'wifi', 'wi-fi', 'wi fi', 'वाईफाई', 'वाई-फाई', 'mobile data',
+      'मोबाइल डेटा'
+    ])) {
+      return _internet();
     }
     if (_has(t, ['airplane', 'flight mode', 'एयरप्लेन'])) {
       return _settings('android.settings.AIRPLANE_MODE_SETTINGS', 'Airplane mode');
@@ -84,59 +87,6 @@ class PhoneService {
           await const AndroidIntent(
                   action: 'android.media.action.STILL_IMAGE_CAMERA')
               .launch();
-        } catch (_) {}
-      });
-    }
-    return null;
-  }
-
-  static ClockCmd? _media(String t) {
-    final n = t.trim().split(RegExp(r'\s+')).length;
-    final ctx = _has(t, [
-      'gaana', 'gana', 'song', 'track', 'music', 'गाना', 'गाने', 'संगीत'
-    ]);
-
-    final pause = (_has(t, ['pause', 'पॉज', 'पाउज']) && n <= 4) ||
-        (ctx &&
-            n <= 6 &&
-            _has(t, ['roko', 'ruko', 'band', 'bandh', 'stop', 'रोक', 'बंद']));
-    if (pause) {
-      return ClockCmd('Gaana pause kar raha hoon.', () async {
-        try {
-          await FlutterMediaController.togglePlayPause();
-        } catch (_) {}
-      });
-    }
-
-    final next = n <= 4 &&
-        (ctx || t.contains('skip')) &&
-        _has(t, ['agla', 'next', 'skip', 'अगला', 'आगे']);
-    if (next) {
-      return ClockCmd('Agla gaana laga raha hoon.', () async {
-        try {
-          await FlutterMediaController.nextTrack();
-        } catch (_) {}
-      });
-    }
-
-    final prev = n <= 4 &&
-        ctx &&
-        _has(t, ['pichla', 'pichhla', 'previous', 'prev', 'पिछला']);
-    if (prev) {
-      return ClockCmd('Pichla gaana laga raha hoon.', () async {
-        try {
-          await FlutterMediaController.previousTrack();
-        } catch (_) {}
-      });
-    }
-
-    final play = n <= 3 &&
-        ctx &&
-        _has(t, ['chalao', 'chala', 'chalu', 'play', 'resume', 'shuru', 'चलाओ', 'चालू']);
-    if (play) {
-      return ClockCmd('Gaana chala raha hoon.', () async {
-        try {
-          await FlutterMediaController.togglePlayPause();
         } catch (_) {}
       });
     }
@@ -198,6 +148,25 @@ class PhoneService {
       });
     }
     return null;
+  }
+
+  /// Android app ko chupchaap WiFi badalne nahi deta, isliye chhota panel.
+  static ClockCmd _internet() {
+    return ClockCmd('Internet panel khol raha hoon, yahan se on ya off kijiye.',
+        () async {
+      try {
+        const panel = AndroidIntent(
+            action: 'android.settings.panel.action.INTERNET_CONNECTIVITY');
+        if (await panel.canResolveActivity() == true) {
+          await panel.launch();
+          return;
+        }
+      } catch (_) {}
+      try {
+        await const AndroidIntent(action: 'android.settings.WIFI_SETTINGS')
+            .launch();
+      } catch (_) {}
+    });
   }
 
   static ClockCmd _settings(String action, String name) {
