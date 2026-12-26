@@ -32,9 +32,7 @@ class _PermissionsCardState extends State<PermissionsCard>
     _Perm('overlay', Icons.layers_rounded, 'Doosre apps ke upar dikhna',
         '"Vedant" sunkar app kholne ke liye'),
     _Perm('accessibility', Icons.accessibility_new_rounded, 'Accessibility',
-        'Screen padhna, scroll, WhatsApp Send'),
-    _Perm('media', Icons.music_note_rounded, 'Notification access',
-        'Gaana play, pause, agla ke liye'),
+        'Screen, scroll, button, gaana chalana, WhatsApp'),
     _Perm('assistant', Icons.assistant_rounded, 'Default assistant',
         'Power button dabakar bulane ke liye'),
     _Perm('alarm', Icons.alarm_rounded, 'Exact alarm',
@@ -77,8 +75,33 @@ class _PermissionsCardState extends State<PermissionsCard>
     } catch (_) {}
   }
 
+  /// Settings ke andar kya karna hai, pehle hi bata do.
+  Future<void> _accessibility() async {
+    if (_on['accessibility'] == true) return _fix('accessibility');
+    final stuck = _on['accessibilitySet'] == true;
+    final go = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Accessibility chalu karein'),
+        content: Text(stuck
+            ? 'Settings me ON dikh rahi hai par chal nahi rahi. VEDANT AI ko ek baar OFF karke dobara ON karein.'
+            : 'Installed apps me VEDANT AI chuniye aur ON karein.\n\n"Restricted setting" likha aaye to pehle App info kholiye, upar ⋮ dabakar "Allow restricted settings" chuniye, phir wapas yahan aaiye.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d, 'appinfo'),
+              child: const Text('App info')),
+          TextButton(
+              onPressed: () => Navigator.pop(d, 'accessibility'),
+              child: const Text('Accessibility kholo')),
+        ],
+      ),
+    );
+    if (go != null) await _fix(go);
+  }
+
   Widget _row(_Perm p, bool on) => ListTile(
-        onTap: () => _fix(p.key),
+        onTap: () =>
+            p.key == 'accessibility' ? _accessibility() : _fix(p.key),
         leading: Icon(p.icon, color: widget.color),
         title: Text(p.title, style: inter(size: 13.5, weight: FontWeight.w600)),
         subtitle:
