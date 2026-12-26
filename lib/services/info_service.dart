@@ -54,6 +54,13 @@ class InfoService {
     'good', 'night', 'shubh', 'ratri', 'गुड', 'नाइट', 'शुभ', 'रात्रि',
   };
 
+  static const _brief = {
+    'aaj', 'आज', 'ka', 'का', 'ki', 'की', 'mera', 'मेरा', 'meri', 'मेरी',
+    'update', 'updates', 'अपडेट', 'briefing', 'ब्रीफिंग', 'daily', 'do', 'दो',
+    'dijiye', 'दीजिए', 'de', 'दे', 'batao', 'बताओ', 'sunao', 'सुनाओ', 'today',
+    'todays', "today's", 'my', 'give', 'me', 'the', 'din', 'दिन',
+  };
+
   static List<String> _words(String text) => text
       .toLowerCase()
       .split(RegExp(r'[\s,.!?।]+'))
@@ -66,7 +73,7 @@ class InfoService {
   static bool _any(List<String> w, List<String> keys) => w.any(keys.contains);
 
   /// 'battery', 'time', 'date', 'storage', 'reminders', 'morning', 'night',
-  /// 'clear' ya null.
+  /// 'briefing', 'clear' ya null.
   static String? match(String text) {
     final w = _words(text);
     if (w.isEmpty) return null;
@@ -114,6 +121,14 @@ class InfoService {
       }
       if (_only(w, _list)) return 'reminders';
     }
+    if (_only(w, _brief) &&
+        _any(w, ['update', 'updates', 'अपडेट', 'briefing', 'ब्रीफिंग']) &&
+        _any(w, [
+          'aaj', 'आज', 'today', 'todays', "today's", 'daily', 'briefing',
+          'ब्रीफिंग',
+        ])) {
+      return 'briefing';
+    }
     if (w.length >= 2 || w.first == 'suprabhat' || w.first == 'सुप्रभात') {
       if (_only(w, _morning) &&
           _any(w, ['morning', 'मॉर्निंग', 'suprabhat', 'सुप्रभात'])) {
@@ -157,21 +172,53 @@ class InfoService {
     return 'Ye jaankari abhi nahi mil payi.';
   }
 
+  static Future<DateTime?> _nextAlarm() async {
+    try {
+      final ms = await _ch.invokeMethod<int>('nextAlarm');
+      if (ms != null) return DateTime.fromMillisecondsSinceEpoch(ms);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Din ka haal: time, date, battery, reminder, alarm, yaadein aur sujhav.
+  static Future<String> briefing(bool morning,
+      [List<String> memories = const []]) async {
+    final parts = [
+      morning ? 'Good morning!' : 'Aaj ka update.',
+      await read('time'),
+      await read('date'),
+      await read('battery'),
+      await read('reminders'),
+    ];
+    final alarm = await _nextAlarm();
+    if (alarm != null) {
+      parts.add('Agla alarm ${ReminderService.when(alarm)} par hai.');
+    }
+    if (memories.isNotEmpty) {
+      parts.add('Aapne yaad rakhne ko kaha tha: ${memories.take(3).join('; ')}.');
+    }
+    try {
+      final m = await _ch.invokeMapMethod<String, dynamic>('battery');
+      final level = m?['level'];
+      if (level is int && level < 30 && m?['charging'] != true) {
+        parts.add('Battery kam hai, charge par laga dijiye.');
+      }
+      if ((await ReminderService.list()).isEmpty) {
+        parts.add('Koi kaam yaad dilana ho to boliye.');
+      }
+    } catch (_) {}
+    return parts.join(' ');
+  }
+
   /// Seedha jawab wale vakya; baaki ke liye null.
-  static Future<ClockCmd?> command(String text) async {
+  static Future<ClockCmd?> command(String text,
+      {List<String> memories = const []}) async {
     final what = match(text);
     if (what == null) return null;
     Future<void> nothing() async {}
 
-    if (what == 'morning') {
-      final parts = [
-        'Good morning!',
-        await read('time'),
-        await read('date'),
-        await read('battery'),
-        await read('reminders'),
-      ];
-      return ClockCmd(parts.join(' '), nothing);
+    if (what == 'morning' || what == 'briefing') {
+      return ClockCmd(await briefing(what == 'morning', memories), nothing);
     }
     if (what == 'night') {
       return ClockCmd(
