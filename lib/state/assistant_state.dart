@@ -6,6 +6,7 @@ import '../services/agent_service.dart';
 import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/info_service.dart';
+import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
 import '../services/screen_service.dart';
 import '../services/social_service.dart';
@@ -413,10 +414,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await stop();
   }
 
-  Future<void> _runScreen(String heard, String action) async {
+  Future<void> _runScreen(String heard, String action,
+      [String label = '']) async {
     final run = _run;
     _screenTask = true;
-    final r = await ScreenService.run(action);
+    final r = await ScreenService.run(action, label: label);
     if (run != _run) return;
     chat.addLocal(heard, r.shown);
     orb = OrbState.speaking;
@@ -465,6 +467,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       await _runScreen(t, screen);
       return;
     }
+    // "like button dabao"
+    final label =
+        ClockService.isReminder(t) ? null : ScreenService.tapLabel(t);
+    if (label != null) {
+      await _runScreen(t, 'tap', label);
+      return;
+    }
 
     // battery, time, reminder list, good morning / good night
     final info = await InfoService.command(t, memories: chat.memories);
@@ -476,15 +485,22 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
-    final dynamic cmd = AgentService.isCompound(t) ||
-            (AgentService.isMemory(t) && !ClockService.isReminder(t))
+    final toAgent = AgentService.isCompound(t) ||
+        (AgentService.isMemory(t) && !ClockService.isReminder(t));
+    dynamic cmd = toAgent
         ? null
         : ClockService.isReminder(t)
             ? ClockService.parse(t)
             : ClockService.parse(t) ??
+                QuickCommands.parse(t) ??
                 SocialService.parse(t) ??
                 PhoneService.parse(t) ??
                 CommandService.parse(t, hindi: chat.locale == 'hi_IN');
+    // "calculator kholo": phone ka koi bhi app, bina AI ke
+    if (cmd == null && !toAgent && !ClockService.isReminder(t)) {
+      cmd = await QuickCommands.openApp(t);
+      if (_cancelled) return;
+    }
 
     if (cmd != null) {
       chat.addLocal(t, cmd.reply as String);
