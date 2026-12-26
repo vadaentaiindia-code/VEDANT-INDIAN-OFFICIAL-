@@ -78,11 +78,48 @@ class ScreenService {
     return null;
   }
 
-  static Future<ScreenResult> run(String action) async {
+  static const _tapVerbs = {
+    'dabao', 'daba', 'dabado', 'click', 'tap', 'press', 'दबाओ', 'दबा', 'क्लिक',
+    'टैप', 'प्रेस',
+  };
+  static const _tapFiller = {
+    'karo', 'kar', 'do', 'de', 'kardo', 'button', 'par', 'pe', 'ko', 'wala',
+    'vala', 'the', 'on', 'please', 'screen', 'is', 'us', 'बटन', 'पर', 'पे',
+    'को', 'वाला', 'करो', 'कर', 'दो', 'दे', 'स्क्रीन', 'इस', 'उस',
+  };
+  static const _notTap = {
+    'kya', 'kaise', 'mat', 'nahi', 'क्या', 'कैसे', 'मत', 'नहीं',
+  };
+  // mic aksar English button ka naam Hindi akshar me likhta hai
+  static const _spoken = {
+    'सेंड': 'send', 'सर्च': 'search', 'लाइक': 'like', 'प्ले': 'play',
+    'पॉज': 'pause', 'सब्सक्राइब': 'subscribe', 'स्किप': 'skip',
+    'फॉलो': 'follow', 'शेयर': 'share', 'ओके': 'ok', 'नेक्स्ट': 'next',
+    'कमेंट': 'comment', 'सेव': 'save', 'डाउनलोड': 'download',
+  };
+
+  /// "like button dabao" -> "like". Button dabane ka hukm na ho to null.
+  static String? tapLabel(String text) {
+    final w = text
+        .toLowerCase()
+        .split(RegExp(r'[\s,.!?।]+'))
+        .where((x) => x.isNotEmpty && !_names.contains(x))
+        .toList();
+    if (w.length < 2 || w.length > 7) return null;
+    if (!w.any(_tapVerbs.contains) || w.any(_notTap.contains)) return null;
+    final label = w
+        .where((x) => !_tapVerbs.contains(x) && !_tapFiller.contains(x))
+        .map((x) => _spoken[x] ?? x)
+        .toList();
+    if (label.isEmpty || label.length > 4) return null;
+    return label.join(' ');
+  }
+
+  static Future<ScreenResult> run(String action, {String label = ''}) async {
     Map<String, dynamic>? r;
     try {
-      r = await _ch
-          .invokeMapMethod<String, dynamic>('screen', {'action': action});
+      r = await _ch.invokeMapMethod<String, dynamic>(
+          'screen', {'action': action, 'label': label});
     } catch (_) {}
 
     ScreenResult tell(String m) => ScreenResult(m, say: m);
@@ -102,6 +139,11 @@ class ScreenService {
         return tell('Pehle VEDANT AI ki Accessibility on kijiye.');
       case 'private':
         return tell('Bank aur payment apps me main ye nahi karta.');
+      case 'risky':
+        return tell(
+            'Ye button paise ya delete se juda lagta hai, aap khud dabaiye.');
+      case 'notfound':
+        return tell('$label naam ka button screen par nahi mila.');
     }
     return tell('Screen par ye kaam nahi ho paya.');
   }
