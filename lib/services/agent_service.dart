@@ -4,6 +4,7 @@ import 'clock_service.dart';
 import 'command_service.dart';
 import 'info_service.dart';
 import 'phone_service.dart';
+import 'quick_commands.dart';
 import 'reminder_service.dart';
 import 'social_service.dart';
 
@@ -117,7 +118,14 @@ class AgentService {
           'app': _str(
               'App name in English as shown on the phone, e.g. calculator, youtube, camera')
         }),
-        _tool('youtube_search', 'Search songs or videos on YouTube.',
+        _tool(
+            'play_music',
+            'Play a song, artist or music. Use this whenever the user wants to hear something.',
+            {'query': _str('Song or artist words, empty to resume music')},
+            const []),
+        _tool(
+            'youtube_search',
+            'Only show YouTube search results, when the user asks to search or find a video.',
             {'query': _str('Search words')}),
         _tool(
             'maps_search',
@@ -315,6 +323,11 @@ class AgentService {
                   ClockCmd('', () => AppLauncher.open(found.package)));
             }
           }
+          break;
+        case 'play_music':
+          final q = s('query');
+          add(screen, q.isEmpty ? 'gaana chalana' : '"$q" chalana',
+              q.isEmpty ? QuickCommands.resume() : QuickCommands.playSong(q));
           break;
         case 'youtube_search':
           if (s('query').isEmpty) break;
