@@ -239,7 +239,7 @@ class ChatState extends ChangeNotifier {
       }
     }
 
-    final info = await InfoService.command(t);
+    final info = await InfoService.command(t, memories: memories);
     if (info != null) {
       addLocal(t, info.reply);
       if (SocialService.needsConfirm(info.reply)) {
@@ -277,10 +277,15 @@ class ChatState extends ChangeNotifier {
     messages.add(ChatMessage(t, isUser: true));
 
     final mem = _rememberRe.firstMatch(t);
-    if (mem != null) addMemory(mem.namedGroup('m')!);
-
     final fg = _forgetRe.firstMatch(t);
-    if (fg != null) forgetMemory(fg.namedGroup('m')!);
+    // AI ne memory tool chalaya to wahi sahi hai, warna ye seedha niyam
+    var aiSaved = false, aiForgot = false;
+    void plain() {
+      if (mem != null && !aiSaved) addMemory(mem.namedGroup('m')!);
+      if (fg != null && !aiForgot) forgetMemory(fg.namedGroup('m')!);
+    }
+
+    if (!useTools) plain();
 
     loading = true;
     _save();
@@ -301,12 +306,20 @@ class ChatState extends ChangeNotifier {
         tools: useTools ? AgentService.tools : null,
       );
       if (useTools && !_gemini.failed && _gemini.calls.isNotEmpty) {
-        action = await AgentService.build(_gemini.calls);
+        aiSaved = _gemini.calls.any((c) => c['name'] == 'save_memory');
+        aiForgot = _gemini.calls.any((c) => c['name'] == 'delete_memory');
+        action = await AgentService.build(
+          _gemini.calls,
+          memories: List.of(memories),
+          remember: addMemory,
+          forget: removeMemory,
+        );
         reply = action!.reply;
       }
     } catch (e) {
       reply = friendlyError(e);
     }
+    if (useTools) plain();
     messages.add(ChatMessage(reply, isUser: false));
     loading = false;
     _save();
