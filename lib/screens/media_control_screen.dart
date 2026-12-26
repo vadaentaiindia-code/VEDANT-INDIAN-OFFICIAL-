@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_media_controller/flutter_media_controller.dart';
 import 'package:provider/provider.dart';
+import '../services/quick_commands.dart';
 import '../state/chat_state.dart';
 import '../theme.dart';
 import '../widgets/glass.dart';
@@ -13,14 +13,13 @@ class _Item {
 }
 
 final _items = <_Item>[
-  _Item('Permission do', Icons.lock_open_rounded,
-      () async => FlutterMediaController.requestPermissions()),
-  _Item('Play / Pause', Icons.play_arrow_rounded,
-      () async => FlutterMediaController.togglePlayPause()),
+  _Item('Play', Icons.play_arrow_rounded,
+      () => QuickCommands.resume().run()),
+  _Item('Pause', Icons.pause_rounded, () => QuickCommands.media('pause')),
   _Item('Agla gaana', Icons.skip_next_rounded,
-      () async => FlutterMediaController.nextTrack()),
+      () => QuickCommands.media('next')),
   _Item('Pichla gaana', Icons.skip_previous_rounded,
-      () async => FlutterMediaController.previousTrack()),
+      () => QuickCommands.media('previous')),
 ];
 
 class MediaControlScreen extends StatelessWidget {
@@ -52,8 +51,8 @@ class MediaControlScreen extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 4, bottom: 14),
                 child: Text(
-                  'Pehle ek baar Permission do dabao aur Settings me VEDANT AI ko ON karo. '
-                  'Phir bolo: "agla gaana", "pichla gaana", "gaana roko".',
+                  'Dabao, ya bolo: "gaana chalao", "kesariya gaana chalao", '
+                  '"gaana roko", "agla gaana".',
                   style: inter(size: 13, color: AppColors.textSecondary),
                 ),
               ),
