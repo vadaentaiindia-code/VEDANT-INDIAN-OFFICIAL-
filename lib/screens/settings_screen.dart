@@ -7,6 +7,7 @@ import '../state/chat_state.dart';
 import '../theme.dart';
 import '../widgets/glass.dart';
 import '../widgets/orb.dart';
+import '../widgets/permissions_card.dart';
 import '../widgets/premium_sheet.dart';
 import 'theme_picker_screen.dart';
 import 'voice_studio_screen.dart';
@@ -293,6 +294,8 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right_rounded),
                 ),
               )),
+              _sec('PERMISSIONS'),
+              PermissionsCard(color: a.c1),
               _sec('VOICE'),
               _navTile(context, Icons.graphic_eq_rounded, 'Voice Studio',
                   'Jarvis aur Friday ki awaaz chuno', const VoiceStudioScreen(),
