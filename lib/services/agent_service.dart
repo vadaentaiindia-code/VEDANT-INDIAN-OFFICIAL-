@@ -34,6 +34,7 @@ class AgentService {
         'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}, ${week[n.weekday - 1]}. '
         'For "remind me" requests use set_reminder; if the date or time is missing, ask for it. '
         'For battery, time, date, storage or saved reminders use phone_info. '
+        'When the user asks you to remember a fact about them use save_memory, to forget one use delete_memory. '
         'When the user asks for a phone action, call the tools, one call per action, in the order asked. '
         'Never say that you did something unless you call the tool for it. '
         'Call or message only when the user clearly asks. If a name or message is missing, ask for it. '
@@ -122,7 +123,35 @@ class AgentService {
             'maps_search',
             'Show nearby places or a destination on Google Maps.',
             {'query': _str('Place to search')}),
+        _tool(
+            'save_memory',
+            'Remember a lasting fact about the user. Only when the user asks to remember it. '
+                'Not for reminders with a date or time. Never save passwords, PINs, OTPs or card numbers.',
+            {'text': _str('The fact, short, in the words of the user')}),
+        _tool('delete_memory', 'Forget a saved fact about the user.',
+            {'text': _str('Words copied from the saved fact, or "all"')}),
       ];
+
+  static final _memoryWords = RegExp(
+      r'yaad\s+(rakh|kar)|याद\s+(रख|कर)|\bremember\b|bhool\s+ja|bhul\s+ja|भूल\s+जा|\bforget\b',
+      caseSensitive: false);
+
+  /// "yaad rakhna" / "bhool jao" wale vakya seedhe AI ke paas jaate hain.
+  static bool isMemory(String text) => _memoryWords.hasMatch(text);
+
+  static List<String> findMemories(List<String> all, String query) {
+    final q = query.trim().toLowerCase();
+    if (q == 'all') return List.of(all);
+    final words = q
+        .split(RegExp(r'[\s,.!?।]+'))
+        .where((w) => w.length > 1)
+        .toList();
+    if (words.isEmpty) return [];
+    return [
+      for (final m in all)
+        if (words.every(m.toLowerCase().contains)) m
+    ];
+  }
 
   static const _builtIn = [
     'youtube', 'whatsapp', 'instagram', 'facebook', 'maps', 'camera', 'gmail',
@@ -156,7 +185,10 @@ class AgentService {
     return null;
   }
 
-  static Future<ClockCmd> build(List<Map<String, dynamic>> calls) async {
+  static Future<ClockCmd> build(List<Map<String, dynamic>> calls,
+      {List<String> memories = const [],
+      void Function(String)? remember,
+      void Function(String)? forget}) async {
     // pehle chupchaap wale kaam, fir alarm/timer, aakhir me ek screen badalne wala
     final quiet = <_Step>[];
     final clock = <_Step>[];
@@ -288,6 +320,30 @@ class AgentService {
           if (s('query').isEmpty) break;
           add(screen, 'YouTube par "${s('query')}"',
               SocialService.youtubeSearch(s('query')));
+          break;
+        case 'save_memory':
+          final fact = s('text');
+          if (fact.isEmpty || remember == null) break;
+          remember(fact);
+          answers.add('Theek hai, yaad rakh liya: $fact.');
+          break;
+        case 'delete_memory':
+          final q = s('text');
+          if (q.isEmpty) break;
+          final found = findMemories(memories, q);
+          if (found.isEmpty || forget == null) {
+            problems.add('Aisi koi yaad nahi mili.');
+            break;
+          }
+          confirm = true;
+          add(
+              quiet,
+              '${found.length} yaad mitana (${found.take(3).join(', ')})',
+              ClockCmd('', () async {
+                for (final m in found) {
+                  forget(m);
+                }
+              }));
           break;
         case 'maps_search':
           final q = s('query');
