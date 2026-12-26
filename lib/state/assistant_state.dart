@@ -467,7 +467,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     // battery, time, reminder list, good morning / good night
-    final info = await InfoService.command(t);
+    final info = await InfoService.command(t, memories: chat.memories);
     if (_cancelled) return;
     if (info != null) {
       chat.addLocal(t, info.reply);
@@ -476,7 +476,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
-    final dynamic cmd = AgentService.isCompound(t)
+    final dynamic cmd = AgentService.isCompound(t) ||
+            (AgentService.isMemory(t) && !ClockService.isReminder(t))
         ? null
         : ClockService.isReminder(t)
             ? ClockService.parse(t)
