@@ -66,6 +66,7 @@ jobs:
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
               <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>
               <queries>
@@ -145,12 +146,13 @@ jobs:
               override fun onInterrupt() {}
 
               // screen padhna, scroll, back: jo app abhi samne hai us par
-              fun screen(action: String): Map<String, String> {
+              fun screen(action: String, label: String): Map<String, String> {
                   val root = rootInActiveWindow ?: return mapOf("status" to "fail")
                   val pkg = root.packageName?.toString() ?: ""
                   if (pkg.isEmpty() || pkg == packageName) return mapOf("status" to "fail")
                   if (action == "back") return status(performGlobalAction(GLOBAL_ACTION_BACK))
                   if (isPrivate(pkg)) return mapOf("status" to "private")
+                  if (action == "tap") return tap(root, label.trim().lowercase())
                   if (action == "read") {
                       val parts = LinkedHashSet<String>()
                       collect(root, parts, 0)
@@ -173,6 +175,51 @@ jobs:
                       "bank", "paisa", "pay", "bhim", "upi", "wallet", "sbi", "yono", "imobile",
                       "hdfc", "axis", "kotak", "icici", "mobikwik", "freecharge", "dreamplug"
                   ).any { name.contains(it) }
+              }
+
+              private val risky = Regex(
+                  "\\b(pay|buy|order|purchase|checkout|delete|remove|uninstall|confirm)\\b|खरीद|भुगतान|हटाएं|हटाएँ|मिटा"
+              )
+
+              // naam se button dabana; paise ya delete wale button nahi
+              private fun tap(root: AccessibilityNodeInfo, label: String): Map<String, String> {
+                  if (label.isEmpty()) return mapOf("status" to "notfound")
+                  val found = find(root, 0) { it == label }
+                      ?: find(root, 0) { label.length >= 3 && it.length <= 40 && it.contains(label) }
+                      ?: return mapOf("status" to "notfound")
+                  val name = (found.text ?: found.contentDescription)?.toString()?.lowercase() ?: ""
+                  if (risky.containsMatchIn(label) || risky.containsMatchIn(name)) return mapOf("status" to "risky")
+                  return status(clickNode(found))
+              }
+
+              private fun find(node: AccessibilityNodeInfo?, depth: Int, wanted: (String) -> Boolean): AccessibilityNodeInfo? {
+                  if (node == null || depth > 40) return null
+                  if (node.isVisibleToUser && !node.isPassword) {
+                      val text = node.text?.toString()?.trim()?.lowercase()
+                      val description = node.contentDescription?.toString()?.trim()?.lowercase()
+                      if ((text != null && wanted(text)) || (description != null && wanted(description))) return node
+                  }
+                  for (i in 0 until node.childCount) {
+                      val hit = find(node.getChild(i), depth + 1, wanted)
+                      if (hit != null) return hit
+                  }
+                  return null
+              }
+
+              // YouTube search ka pehla video (ad chhodkar) dabao
+              fun tapVideo(): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  if (root.packageName?.toString() != "com.google.android.youtube") return false
+                  val video = find(root, 0) { isVideo(it) } ?: return false
+                  return clickNode(video)
+              }
+
+              private fun isVideo(d: String): Boolean {
+                  if (d.contains("sponsored") || d.contains("प्रायोजित") || d.contains("play short")) return false
+                  if (d.contains("play video") || d.contains("वीडियो चलाएं") || d.contains("वीडियो चलाएँ")) return true
+                  val length = listOf("minute", "second", "मिनट", "सेकंड").any { d.contains(it) }
+                  val views = listOf("views", "व्यू", "बार देखा").any { d.contains(it) }
+                  return length && views
               }
 
               private fun collect(node: AccessibilityNodeInfo?, out: LinkedHashSet<String>, depth: Int) {
@@ -244,6 +291,7 @@ jobs:
           import android.app.AlarmManager
           import android.app.NotificationManager
           import android.app.role.RoleManager
+          import android.media.AudioManager
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.net.Uri
@@ -255,6 +303,7 @@ jobs:
           import android.os.Looper
           import android.os.PowerManager
           import android.os.StatFs
+          import android.view.KeyEvent
           import android.os.SystemClock
           import android.provider.Settings
           import io.flutter.embedding.android.FlutterActivity
@@ -318,11 +367,25 @@ jobs:
                   }
               }
 
+              // headphone ke button jaisa: kisi permission ki zaroorat nahi
+              private fun sendMediaKey(key: String) {
+                  val code = when (key) {
+                      "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                      "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                      "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                      "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                      else -> return
+                  }
+                  val audio = getSystemService(AudioManager::class.java)
+                  audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                  audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+              }
+
               private fun granted(permission: String): Boolean =
                   checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
               private fun permissionStates(): Map<String, Boolean> {
-                  val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+                  val helpers = Settings.Secure.getString(contentResolver, "enabled_accessibility_services") ?: ""
                   val states = mutableMapOf(
                       "mic" to granted(Manifest.permission.RECORD_AUDIO),
                       "notify" to getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
@@ -330,7 +393,7 @@ jobs:
                       "call" to granted(Manifest.permission.CALL_PHONE),
                       "overlay" to Settings.canDrawOverlays(this),
                       "accessibility" to (VedantAccessibilityService.instance != null),
-                      "media" to listeners.contains("$packageName/"),
+                      "accessibilitySet" to helpers.contains("$packageName/"),
                       "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
                   )
                   if (Build.VERSION.SDK_INT >= 29) {
@@ -365,10 +428,14 @@ jobs:
                           .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                       "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me)
                       "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                      "media" -> Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-                      "assistant" -> Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+                      "assistant" -> Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
                       "alarm" -> Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM", me)
-                      "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                      "battery" ->
+                          if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+                              Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                          } else {
+                              Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me)
+                          }
                       else -> appInfo
                   }
                   try {
@@ -423,7 +490,7 @@ jobs:
                                       // VEDANT peeche, pichla app samne
                                       moveTaskToBack(true)
                                       Handler(Looper.getMainLooper()).postDelayed(
-                                          { result.success(service.screen(action)) }, 900L
+                                          { result.success(service.screen(action, call.argument<String>("label") ?: "")) }, 900L
                                       )
                                   }
                               }
@@ -473,6 +540,12 @@ jobs:
                                   if (id != null) VedantReminders.remove(this, id)
                                   result.success(null)
                               }
+                              "tapVideo" -> result.success(VedantAccessibilityService.instance?.tapVideo() ?: false)
+                              "media" -> {
+                                  sendMediaKey(call.argument<String>("key") ?: "")
+                                  result.success(null)
+                              }
+                              "isPlaying" -> result.success(getSystemService(AudioManager::class.java).isMusicActive)
                               "permissions" -> result.success(permissionStates())
                               "fix" -> {
                                   fixPermission(call.argument<String>("key") ?: "")
