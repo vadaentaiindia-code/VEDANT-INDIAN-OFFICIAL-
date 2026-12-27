@@ -8,6 +8,13 @@ import 'quick_commands.dart';
 import 'reminder_service.dart';
 import 'social_service.dart';
 
+/// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
+class ScreenCmd extends ClockCmd {
+  final String action, label;
+  ScreenCmd(this.action, this.label, Future<void> Function() before)
+      : super('Theek hai.', before);
+}
+
 /// AI agent: Gemini tay karta hai kaunse kaam karne hain, ye class unhe chalati hai.
 class AgentService {
   static final _joiner = RegExp(
@@ -33,6 +40,9 @@ class AgentService {
     ];
     return 'You can control this Android phone with the provided tools. '
         'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}, ${week[n.weekday - 1]}. '
+        'The user speaks casually and in many different ways, and speech recognition makes spelling mistakes; work out what they mean. '
+        'Follow-ups such as "aur tez", "isko band karo" or "phir se" refer to the previous request. '
+        'For live information (weather, news, prices, scores) call web_search instead of guessing. '
         'For "remind me" requests use set_reminder; if the date or time is missing, ask for it. '
         'For battery, time, date, storage or saved reminders use phone_info. '
         'When the user asks you to remember a fact about them use save_memory, to forget one use delete_memory. '
@@ -60,6 +70,8 @@ class AgentService {
       {'type': 'integer', 'description': d};
   static Map<String, dynamic> _enum(List<String> v) =>
       {'type': 'string', 'enum': v};
+
+  static const _volumeChanges = ['up', 'down', 'full', 'mute', 'unmute'];
 
   static const _settingsPages = {
     'bluetooth': 'bluetooth',
@@ -101,7 +113,8 @@ class AgentService {
           'title': _str('Words from the reminder title, or "all"'),
         }),
         _tool('phone_info', 'Read information from this phone.', {
-          'what': _enum(['battery', 'time', 'date', 'storage', 'reminders'])
+          'what': _enum(
+              ['battery', 'time', 'date', 'storage', 'reminders', 'briefing'])
         }),
         _tool('set_timer', 'Start a countdown timer.',
             {'seconds': _int('Total seconds')}),
@@ -110,8 +123,23 @@ class AgentService {
         }),
         _tool('media_control', 'Control the music that is playing.',
             {'action': _enum(_mediaActions.keys.toList())}),
-        _tool('set_volume', 'Set media volume.',
-            {'percent': _int('0-100')}),
+        _tool(
+            'set_volume',
+            'Set or change media volume. Give percent, or change.',
+            {'percent': _int('0-100'), 'change': _enum(_volumeChanges)},
+            const []),
+        _tool(
+            'screen_action',
+            'Work on the app that is on screen: read it aloud, scroll, go back or go to the home screen.',
+            {
+              'action': _enum(['read', 'down', 'up', 'back', 'home'])
+            }),
+        _tool(
+            'tap_button',
+            'Tap a button or item on the current screen. Only when the user asks to tap, press or click it.',
+            {'label': _str('Text written on the button')}),
+        _tool('web_search', 'Show Google search results for a question or topic.',
+            {'query': _str('Search words')}),
         _tool('open_settings', 'Open a phone settings page.',
             {'page': _enum(_settingsPages.keys.toList())}),
         _tool('open_app', 'Open any app installed on the phone.', {
@@ -171,13 +199,18 @@ class AgentService {
     const yes = {
       'haan', 'han', 'ha', 'yes', 'ok', 'okay', 'bhejo', 'kardo', 'theek',
       'हाँ', 'हां', 'हा', 'ठीक', 'भेजो', 'करदो', 'bilkul', 'sure', 'बिल्कुल',
+      'haanji', 'hanji', 'jarur', 'zaroor', 'karde', 'kardijiye', 'bhejdo',
+      'confirm', 'हांजी', 'हाँजी', 'ज़रूर', 'जरूर',
     };
     const filler = {
       'ji', 'kar', 'karo', 'do', 'de', 'bhej', 'hai', 'जी', 'कर', 'करो', 'दो',
       'दे', 'भेज', 'है', 'call', 'lagao', 'laga', 'please', 'कॉल', 'लगाओ', 'लगा',
+      'yaar', 'bhai', 'sir', 'boss', 'यार', 'भाई', 'सर',
     };
     const no = {
       'cancel', 'nahi', 'nahin', 'no', 'mat', 'रद्द', 'नहीं', 'कैंसल', 'मत',
+      'rehne', 'chhodo', 'chodo', 'ruko', 'roko', 'galat', 'रहने', 'छोड़ो',
+      'रुको', 'रोको', 'गलत',
     };
     final words = text
         .toLowerCase()
@@ -204,14 +237,25 @@ class AgentService {
     final problems = <String>[];
     final answers = <String>[];
     var confirm = false;
+    Map? screenCall;
+    String? screenName;
 
-    void add(List<_Step> list, String label, ClockCmd? cmd) {
+    // label: "haan ya cancel" poochte waqt; doing: karte waqt bolne ke liye
+    void add(List<_Step> list, String label, ClockCmd? cmd, [String? doing]) {
       if (cmd == null) {
         problems.add('$label abhi nahi ho sakta.');
       } else {
-        list.add(_Step(label, cmd));
+        list.add(_Step(label, doing ?? '$label laga raha hoon', cmd));
       }
     }
+
+    // "YouTube kholo aur gaana chalao": sirf gaana chalana kaafi hai
+    final names = {for (final c in calls) c['name']};
+    bool covered(String app) =>
+        (app == 'youtube' &&
+            (names.contains('play_music') ||
+                names.contains('youtube_search'))) ||
+        (app == 'whatsapp' && names.contains('whatsapp_message'));
 
     for (final c in calls.take(5)) {
       final a = c['args'] is Map ? c['args'] as Map : const {};
@@ -223,7 +267,8 @@ class AgentService {
           if (s('name').isEmpty) break;
           confirm = true;
           add(screen, '${s('name')} ko call',
-              SocialService.callContact(s('name')));
+              SocialService.callContact(s('name')),
+              '${s('name')} ko call laga raha hoon');
           break;
         case 'whatsapp_message':
           if (s('name').isEmpty || s('message').isEmpty) break;
@@ -245,8 +290,11 @@ class AgentService {
             problems.add('"$title" ka time nikal gaya hai.');
             break;
           }
-          add(quiet, '${ReminderService.when(at)} "$title" yaad dilana',
-              ClockCmd('', () => ReminderService.add(at, title)));
+          add(
+              quiet,
+              '${ReminderService.when(at)} "$title" yaad dilana',
+              ClockCmd('', () => ReminderService.add(at, title)),
+              '${ReminderService.when(at)} "$title" ka reminder laga raha hoon');
           break;
         case 'cancel_reminder':
           final q = s('title').toLowerCase();
@@ -270,7 +318,9 @@ class AgentService {
               }));
           break;
         case 'phone_info':
-          answers.add(await InfoService.read(s('what')));
+          answers.add(s('what') == 'briefing'
+              ? await InfoService.briefing(false, memories)
+              : await InfoService.read(s('what')));
           break;
         case 'set_timer':
           final sec = i('seconds');
@@ -280,29 +330,54 @@ class AgentService {
           break;
         case 'torch':
           final on = a['on'] != false;
-          add(quiet, on ? 'torch on' : 'torch band',
-              PhoneService.parse(on ? 'torch on' : 'torch off'));
+          add(
+              quiet,
+              on ? 'torch on' : 'torch band',
+              PhoneService.parse(on ? 'torch on' : 'torch off'),
+              on ? 'torch jala raha hoon' : 'torch band kar raha hoon');
           break;
         case 'media_control':
           final phrase = _mediaActions[s('action')];
           if (phrase == null) break;
-          add(quiet, 'gaana ${s('action')}', PhoneService.parse(phrase));
+          add(
+              quiet,
+              'gaana ${s('action')}',
+              PhoneService.parse(phrase),
+              const {
+                'play': 'gaana chala raha hoon',
+                'pause': 'gaana rok raha hoon',
+                'next': 'agla gaana laga raha hoon',
+                'previous': 'pichla gaana laga raha hoon',
+              }[s('action')]);
           break;
         case 'set_volume':
+          final change = s('change');
           final p = i('percent');
-          if (p == null) break;
-          final v = p.clamp(0, 100);
-          add(quiet, 'volume $v percent', PhoneService.parse('volume $v'));
+          if (_volumeChanges.contains(change)) {
+            add(quiet, 'volume $change', PhoneService.parse('volume $change'),
+                const {
+                  'up': 'volume badha raha hoon',
+                  'down': 'volume kam kar raha hoon',
+                  'full': 'volume full kar raha hoon',
+                  'mute': 'volume mute kar raha hoon',
+                  'unmute': 'awaaz wapas chalu kar raha hoon',
+                }[change]);
+          } else if (p != null) {
+            final v = p.clamp(0, 100);
+            add(quiet, 'volume $v percent', PhoneService.parse('volume $v'),
+                'volume $v percent kar raha hoon');
+          }
           break;
         case 'open_settings':
           final phrase = _settingsPages[s('page')];
           if (phrase == null) break;
-          add(screen, '${s('page')} settings', PhoneService.parse(phrase));
+          add(screen, '${s('page')} settings', PhoneService.parse(phrase),
+              '${s('page')} settings khol raha hoon');
           break;
         case 'open_app':
           final asked = s('app');
           final app = asked.toLowerCase();
-          if (app.isEmpty) break;
+          if (app.isEmpty || covered(app)) break;
           if (_builtIn.contains(app)) {
             final ClockCmd? cmd;
             if (app == 'camera') {
@@ -313,26 +388,33 @@ class AgentService {
             } else {
               cmd = SocialService.parse('$app kholo');
             }
-            add(screen, '$app kholna', cmd);
+            add(screen, '$app kholna', cmd, '$app khol raha hoon');
           } else {
             final found = AppLauncher.match(await AppLauncher.list(), asked);
             if (found == null) {
               problems.add('$asked app phone me nahi mila.');
             } else {
-              add(screen, '${found.label} kholna',
-                  ClockCmd('', () => AppLauncher.open(found.package)));
+              add(
+                  screen,
+                  '${found.label} kholna',
+                  ClockCmd('', () => AppLauncher.open(found.package)),
+                  '${found.label} khol raha hoon');
             }
           }
           break;
         case 'play_music':
           final q = s('query');
-          add(screen, q.isEmpty ? 'gaana chalana' : '"$q" chalana',
-              q.isEmpty ? QuickCommands.resume() : QuickCommands.playSong(q));
+          add(
+              screen,
+              q.isEmpty ? 'gaana chalana' : '"$q" chalana',
+              q.isEmpty ? QuickCommands.resume() : QuickCommands.playSong(q),
+              q.isEmpty ? 'gaana chala raha hoon' : '"$q" chala raha hoon');
           break;
         case 'youtube_search':
           if (s('query').isEmpty) break;
           add(screen, 'YouTube par "${s('query')}"',
-              SocialService.youtubeSearch(s('query')));
+              SocialService.youtubeSearch(s('query')),
+              'YouTube par "${s('query')}" dhundh raha hoon');
           break;
         case 'save_memory':
           final fact = s('text');
@@ -361,18 +443,49 @@ class AgentService {
         case 'maps_search':
           final q = s('query');
           if (q.isEmpty) break;
-          add(screen, 'Maps par "$q"', ClockCmd('', () async {
-            try {
-              await launchUrl(
-                  Uri.parse('geo:0,0?q=${Uri.encodeComponent(q)}'),
-                  mode: LaunchMode.externalApplication);
-            } catch (_) {}
-          }));
+          add(screen, 'Maps par "$q"',
+              _view('geo:0,0?q=${Uri.encodeComponent(q)}'),
+              'Maps par "$q" dikha raha hoon');
+          break;
+        case 'web_search':
+          final q = s('query');
+          if (q.isEmpty) break;
+          add(
+              screen,
+              'Google par "$q"',
+              _view(
+                  'https://www.google.com/search?q=${Uri.encodeQueryComponent(q)}'),
+              'Google par "$q" dhundh raha hoon');
+          break;
+        case 'screen_action':
+          final action = s('action');
+          if (const ['read', 'down', 'up', 'back', 'home'].contains(action)) {
+            screenCall ??= {'action': action, 'label': ''};
+            screenName ??= 'screen';
+          }
+          break;
+        case 'tap_button':
+          if (s('label').isEmpty) break;
+          screenCall ??= {'action': 'tap', 'label': s('label')};
+          screenName ??= 'button';
           break;
       }
     }
 
-    final steps = [...quiet, ...clock, ...screen.take(1)];
+    // screen wala kaam abhi khuli screen par hota hai, naya app khulne par nahi
+    final onScreen = screenCall;
+    final steps = [
+      ...quiet,
+      ...clock,
+      if (onScreen == null) ...screen.take(1),
+    ];
+    if (onScreen != null && !confirm) {
+      return ScreenCmd('${onScreen['action']}', '${onScreen['label']}',
+          () => _runAll(steps));
+    }
+    if (onScreen != null) {
+      problems.add('$screenName wala kaam alag se boliye.');
+    }
     if (screen.length > 1) {
       problems.add('Ek baar me ek hi app khol sakta hoon, baaki baad me boliye.');
     }
@@ -385,27 +498,37 @@ class AgentService {
           () async {});
     }
 
-    final list = steps.map((s) => s.label).join(', ');
     final reply = [
       ...answers,
-      confirm ? 'Ye karunga: $list.' : 'Theek hai: $list.',
+      confirm
+          ? 'Ye karunga: ${steps.map((s) => s.label).join(', ')}.'
+          : 'Theek hai, ${steps.map((s) => s.doing).join(' aur ')}.',
       ...problems,
       if (confirm) 'Haan ya cancel bolo.',
     ].join(' ');
 
-    return ClockCmd(reply, () async {
-      for (var n = 0; n < steps.length; n++) {
-        if (n > 0) await Future.delayed(const Duration(milliseconds: 1200));
-        try {
-          await steps[n].cmd.run();
-        } catch (_) {}
-      }
-    });
+    return ClockCmd(reply, () => _runAll(steps));
   }
+
+  static Future<void> _runAll(List<_Step> steps) async {
+    for (var n = 0; n < steps.length; n++) {
+      if (n > 0) await Future.delayed(const Duration(milliseconds: 1200));
+      try {
+        await steps[n].cmd.run();
+      } catch (_) {}
+    }
+  }
+
+  static ClockCmd _view(String url) => ClockCmd('', () async {
+        try {
+          await launchUrl(Uri.parse(url),
+              mode: LaunchMode.externalApplication);
+        } catch (_) {}
+      });
 }
 
 class _Step {
-  final String label;
+  final String label, doing;
   final ClockCmd cmd;
-  _Step(this.label, this.cmd);
+  _Step(this.label, this.doing, this.cmd);
 }
