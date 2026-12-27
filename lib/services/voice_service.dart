@@ -26,6 +26,9 @@ class VoiceService {
   String locale = 'hi_IN';
   bool useGemini = true;
   String geminiVoice = 'Kore';
+
+  /// Kis andaaz me bole; bola nahi jaata.
+  String style = '';
   String lastTtsError = '';
   void Function(String)? onStatus;
   void Function(String)? onError;
@@ -201,57 +204,69 @@ class VoiceService {
     };
 
     for (final m in ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']) {
-      try {
-        final res = await http
-            .post(
-              Uri.parse(
-                  'https://generativelanguage.googleapis.com/v1beta/interactions'),
-              headers: headers,
-              body: jsonEncode({
-                'model': m,
-                'input': [
-                  {
-                    'type': 'user_input',
-                    'content': [
-                      {'type': 'text', 'text': text}
+      // pehle andaaz ke saath; server na maane to saada
+      for (final styled in [if (style.isNotEmpty) true, false]) {
+        try {
+          final res = await http
+              .post(
+                Uri.parse(
+                    'https://generativelanguage.googleapis.com/v1beta/interactions'),
+                headers: headers,
+                body: jsonEncode({
+                  'model': m,
+                  'input': [
+                    {
+                      'type': 'user_input',
+                      'content': [
+                        {
+                          'type': 'text',
+                          'text': text,
+                          if (styled)
+                            'annotations': [
+                              {'type': 'speech_metadata', 'style': style}
+                            ],
+                        }
+                      ]
+                    }
+                  ],
+                  'response_format': {'type': 'audio'},
+                  'generation_config': {
+                    'speech_config': [
+                      {'voice': geminiVoice}
                     ]
+                  },
+                }),
+              )
+              .timeout(const Duration(seconds: 25));
+          if (res.statusCode != 200) {
+            lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
+            if (styled && res.statusCode == 400) continue;
+            break;
+          }
+          final j = jsonDecode(res.body);
+          String? data;
+          final steps = j['steps'];
+          if (steps is List) {
+            for (final s in steps) {
+              final c = s is Map ? s['content'] : null;
+              if (c is List) {
+                for (final x in c) {
+                  if (x is Map && x['type'] == 'audio' && x['data'] != null) {
+                    data = x['data'] as String;
                   }
-                ],
-                'response_format': {'type': 'audio'},
-                'generation_config': {
-                  'speech_config': [
-                    {'voice': geminiVoice}
-                  ]
-                },
-              }),
-            )
-            .timeout(const Duration(seconds: 25));
-        if (res.statusCode != 200) {
-          lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
-          continue;
-        }
-        final j = jsonDecode(res.body);
-        String? data;
-        final steps = j['steps'];
-        if (steps is List) {
-          for (final s in steps) {
-            final c = s is Map ? s['content'] : null;
-            if (c is List) {
-              for (final x in c) {
-                if (x is Map && x['type'] == 'audio' && x['data'] != null) {
-                  data = x['data'] as String;
                 }
               }
             }
           }
+          if (data == null) {
+            lastTtsError = '$m: no audio';
+            break;
+          }
+          return _asWav(base64Decode(data));
+        } catch (e) {
+          lastTtsError = '$m: $e';
+          break;
         }
-        if (data == null) {
-          lastTtsError = '$m: no audio';
-          continue;
-        }
-        return _asWav(base64Decode(data));
-      } catch (e) {
-        lastTtsError = '$m: $e';
       }
     }
 
