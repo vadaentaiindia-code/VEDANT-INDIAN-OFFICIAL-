@@ -9,6 +9,7 @@ import '../services/error_text.dart';
 import '../services/gemini_service.dart';
 import '../services/info_service.dart';
 import '../services/social_service.dart';
+import '../services/speaking_style.dart';
 
 class ChatState extends ChangeNotifier {
   final _gemini = GeminiService();
@@ -193,7 +194,23 @@ class ChatState extends ChangeNotifier {
         ? ''
         : '\nKnown facts about the user: ${memories.join('; ')}.';
     return '${agent.prompt}\n${lens[replyStyle]}\n'
-        'Reply in the same language the user used (Hindi, English or Hinglish).$mem';
+        'Reply in the same language the user used (Hindi, English or Hinglish).\n'
+        '${SpeakingStyle.of(agent.id).promptRules}$mem';
+  }
+
+  /// Aakhri jawab badlo (screen wale kaam ka nateeja baad me aata hai).
+  void setLastReply(String text) {
+    if (messages.isEmpty || messages.last.isUser) return;
+    messages.last = ChatMessage(text, isUser: false);
+    _save();
+    notifyListeners();
+  }
+
+  /// Bina sawaal ke ek aur jawab, jaise "contact nahi mila".
+  void addReply(String text) {
+    messages.add(ChatMessage(text, isUser: false));
+    _save();
+    notifyListeners();
   }
 
   static final _rememberRe = RegExp(
@@ -253,6 +270,12 @@ class ChatState extends ChangeNotifier {
     await sendMessage(t, useTools: true);
     final a = action;
     if (a == null) return;
+    if (a is ScreenCmd) {
+      // app khud saamne hai, to doosri screen ka kaam mic se hi hota hai
+      await _runAction(a);
+      setLastReply('Screen wala kaam mic se bolkar karaiye.');
+      return;
+    }
     if (SocialService.needsConfirm(a.reply)) {
       _pendingTyped = a;
     } else {
@@ -263,10 +286,10 @@ class ChatState extends ChangeNotifier {
   Future<void> _runAction(ClockCmd cmd) async {
     try {
       await cmd.run();
+      final problem = SocialService.takeProblem();
+      if (problem != null) addReply(problem);
     } catch (_) {
-      messages.add(ChatMessage('Ye command abhi nahi chal payi.', isUser: false));
-      _save();
-      notifyListeners();
+      addReply('Ye command abhi nahi chal payi.');
     }
   }
 
