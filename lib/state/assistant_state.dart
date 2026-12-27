@@ -10,6 +10,7 @@ import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
 import '../services/screen_service.dart';
 import '../services/social_service.dart';
+import '../services/speaking_style.dart';
 import '../services/voice_service.dart';
 import '../services/wake_service.dart';
 import 'chat_state.dart';
@@ -30,6 +31,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     'jarvis', 'jarvas', 'jarvish', 'friday', 'vedant', 'vedanta', 'vedaant',
     'जार्विस', 'जारविस', 'जर्विस', 'फ्राइडे', 'फ्राईडे', 'फ्रायडे',
     'वेदांत', 'वेदान्त', 'वेदांता',
+    // mic aksar aise bhi likh deta hai
+    'vedanth', 'vedhant', 'vidant', 'विदांत', 'वेदान्थ',
   ];
 
   static const Map<String, String> _agentVoices = {
@@ -54,6 +57,9 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   dynamic _pending;
   bool _screenTask = false; // screen ka kaam: app peeche jaane par mat roko
   int _run = 0;
+  bool _reasked = false;
+
+  SpeakingStyle get _style => SpeakingStyle.of(chat.agent.id);
 
   bool get wakeListening => _wakeActive;
 
@@ -81,6 +87,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     voice.geminiVoice = v;
+    voice.style = _style.delivery;
   }
 
   @override
@@ -312,7 +319,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _greet() async {
     final p = VoiceProfile.of(chat.agent);
-    final g = chat.locale == 'hi_IN' ? p.greetHi : p.greetEn;
+    final g = chat.locale == 'hi_IN' ? _style.greeting() : p.greetEn;
     orb = OrbState.speaking;
     transcript = g;
     notifyListeners();
@@ -372,10 +379,23 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _answerPending(String t) async {
+    final answer = AgentService.yesNo(t);
+    // jawab samajh nahi aaya to ek baar aur poochho
+    if (answer == null && !_reasked) {
+      _reasked = true;
+      const again = 'Haan ya cancel boliye.';
+      orb = OrbState.speaking;
+      transcript = again;
+      notifyListeners();
+      await _say(again);
+      if (_cancelled) return;
+      await _listen();
+      return;
+    }
     final cmd = _pending;
     _pending = null;
     // sirf saaf "haan" par hi call/message ho; "ok ruko" par nahi
-    final isYes = AgentService.yesNo(t) == true;
+    final isYes = answer == true;
 
     final msg = isYes ? 'Theek hai.' : 'Cancel kar diya.';
     orb = OrbState.speaking;
@@ -383,44 +403,81 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     await _say(msg);
     if (isYes && !_cancelled) {
-      try {
-        await cmd.run();
-      } catch (_) {}
+      await _perform(cmd);
+      return;
+    }
+    await stop();
+  }
+
+  /// Kaam chalao; na ho paye to wajah batao, phir zaroorat ho to aage suno.
+  Future<void> _perform(dynamic cmd) async {
+    final run = _run;
+    String? problem;
+    try {
+      await cmd.run();
+      problem = SocialService.takeProblem();
+    } catch (_) {
+      problem = 'Ye command abhi nahi chal payi.';
+    }
+    if (run != _run) return;
+    if (problem != null) {
+      chat.addReply(problem);
+      orb = OrbState.speaking;
+      transcript = problem;
+      notifyListeners();
+      await _say(problem);
+      if (run != _run) return;
+    }
+    await _carryOn('${cmd.reply}');
+  }
+
+  /// Hands-free me ek kaam ke baad agli baat bhi suno.
+  Future<void> _carryOn(String done) async {
+    final run = _run;
+    final l = done.toLowerCase();
+    // gaana/video bajte waqt mic khula rakha to wahi sunai dega
+    final playing = l.contains('gaana') || l.contains('video');
+    if (handsFree && !playing) {
+      // doosra app khulne wala ho to use khulne do
+      await Future.delayed(const Duration(milliseconds: 1200));
+      if (run != _run) return;
+      if (!_bgPaused) {
+        orb = OrbState.idle;
+        await _listen();
+        return;
+      }
     }
     await stop();
   }
 
   Future<void> _runCommand(dynamic cmd) async {
     final String cmdReply = cmd.reply as String;
+    final spoken = _style.speak(cmdReply);
     orb = OrbState.speaking;
-    transcript = cmdReply;
+    transcript = spoken;
     notifyListeners();
-    await _say(cmdReply);
+    await _say(spoken);
     if (_cancelled) return;
     if (SocialService.needsConfirm(cmdReply)) {
       _pending = cmd;
+      _reasked = false;
       await _listen();
       return;
     }
-    try {
-      await cmd.run();
-    } catch (_) {
-      const msg = 'Ye command abhi nahi chal payi.';
-      transcript = msg;
-      orb = OrbState.speaking;
-      notifyListeners();
-      await _say(msg);
-    }
-    await stop();
+    await _perform(cmd);
   }
 
   Future<void> _runScreen(String heard, String action,
-      [String label = '']) async {
+      [String label = '', bool logged = false]) async {
     final run = _run;
     _screenTask = true;
     final r = await ScreenService.run(action, label: label);
     if (run != _run) return;
-    chat.addLocal(heard, r.shown);
+    if (logged) {
+      chat.setLastReply(r.shown);
+    } else {
+      chat.addLocal(heard, r.shown);
+    }
     orb = OrbState.speaking;
     transcript = r.shown;
     notifyListeners();
@@ -487,14 +544,23 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     // ek se zyada kaam wale vakya seedhe AI agent ke paas jaate hain
     final toAgent = AgentService.isCompound(t) ||
         (AgentService.isMemory(t) && !ClockService.isReminder(t));
+    // "saade paanch baje" jaisi baat ko alarm/volume ke liye seedha karo
+    final heard = Heard.numbers(t);
+    // "message bhejo ki alarm laga lena" me alarm nahi lagana
+    final aboutMessage =
+        RegExp(r'message|msg|मैसेज|whatsapp|व्हाट्स|वॉट्स|वाट्स')
+            .hasMatch(heard);
+    // lambi ya "ke baare me" wali baat me sirf ek shabd dekhkar kaam mat karo
+    final chatty = heard.split(RegExp(r'\s+')).length > 10 ||
+        RegExp(r'ba+re (me|mein)|के बारे').hasMatch(heard.toLowerCase());
     dynamic cmd = toAgent
         ? null
         : ClockService.isReminder(t)
-            ? ClockService.parse(t)
-            : ClockService.parse(t) ??
+            ? ClockService.parse(heard)
+            : (aboutMessage ? null : ClockService.parse(heard)) ??
                 QuickCommands.parse(t) ??
                 SocialService.parse(t) ??
-                PhoneService.parse(t) ??
+                (chatty ? null : PhoneService.parse(heard)) ??
                 CommandService.parse(t, hindi: chat.locale == 'hi_IN');
     // "calculator kholo": phone ka koi bhi app, bina AI ke
     if (cmd == null && !toAgent && !ClockService.isReminder(t)) {
@@ -515,6 +581,12 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final action = chat.action;
+    if (action is ScreenCmd) {
+      await action.run();
+      if (_cancelled) return;
+      await _runScreen(t, action.action, action.label, true);
+      return;
+    }
     if (action != null) {
       await _runCommand(action);
       return;
