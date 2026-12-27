@@ -240,9 +240,31 @@ class SocialService {
     return prev[b.length];
   }
 
+  // ek hi insaan ko log alag naam se bulate hain
+  static const _relations = [
+    [
+      'mummy', 'mom', 'maa', 'mother', 'mommy', 'mummi', 'ammi', 'मम्मी',
+      'माँ', 'मां', 'अम्मी',
+    ],
+    [
+      'papa', 'dad', 'father', 'pitaji', 'daddy', 'pappa', 'abbu', 'पापा',
+      'पिताजी', 'अब्बू',
+    ],
+    ['bhai', 'bhaiya', 'bhaiyya', 'brother', 'bro', 'भाई', 'भैया'],
+    ['didi', 'sister', 'behen', 'behan', 'दीदी', 'बहन'],
+  ];
+
+  /// Pichli khoj me ek naam ke kai number mile the.
+  static bool _many = false;
+
   static String? _findNumber(List<Contact> list, String name) {
     final q = name.toLowerCase().trim();
+    _many = false;
     if (q.isEmpty) return null;
+    var relation = const <String>[];
+    for (final r in _relations) {
+      if (r.contains(q)) relation = r;
+    }
     final qs = _skeleton(q);
     final qWords = q.split(RegExp(r'\s+'));
     final withPhone = list.where((c) => c.phones.isNotEmpty).toList();
@@ -275,13 +297,67 @@ class SocialService {
       },
     ];
 
+    String? one(List<Contact> m) {
+      final distinct = m.map((c) => norm(c.phones.first.number)).toSet();
+      if (distinct.length == 1) return m.first.phones.first.number;
+      _many = true;
+      return null;
+    }
+
+    if (relation.isNotEmpty) {
+      // "maa" aur "didi" jaise chhote naam andaaze se na milaao,
+      // warna "Uma" ya "Dada" ko call lag sakti hai
+      final names = [q, ...relation];
+      for (final n in names) {
+        final m = withPhone.where((c) => dn(c) == n).toList();
+        if (m.isNotEmpty) return one(m);
+      }
+      final m = withPhone
+          .where((c) => dn(c).split(RegExp(r'\s+')).any(names.contains))
+          .toList();
+      return m.isEmpty ? null : one(m);
+    }
+
     for (final test in tiers) {
       final m = withPhone.where(test).toList();
       if (m.isEmpty) continue;
-      final distinct = m.map((c) => norm(c.phones.first.number)).toSet();
-      return distinct.length == 1 ? m.first.phones.first.number : null;
+      return one(m);
     }
     return null;
+  }
+
+  static String? _problem;
+
+  /// Aakhri call ya message kyun nahi ho paya (ek hi baar milta hai).
+  static String? takeProblem() {
+    final p = _problem;
+    _problem = null;
+    return p;
+  }
+
+  /// Contact ka number; na mile to wajah _problem me.
+  static Future<String?> _lookup(String name) async {
+    _problem = null;
+    try {
+      final st = await FlutterContacts.permissions.request(PermissionType.read);
+      if (st != PermissionStatus.granted) {
+        _problem = 'Contacts ki permission dijiye, tab naam se call ho payegi.';
+        return null;
+      }
+      final list = await FlutterContacts.getAll(
+        properties: {ContactProperty.name, ContactProperty.phone},
+      );
+      final number = _findNumber(list, name);
+      if (number == null) {
+        _problem = _many
+            ? '$name naam ke ek se zyada number mile. Poora naam boliye.'
+            : '$name naam ka contact nahi mila. Naam dobara boliye.';
+      }
+      return number;
+    } catch (_) {
+      _problem = 'Contacts nahi khul paye. Dobara koshish kijiye.';
+      return null;
+    }
   }
 
   static ClockCmd _youtubeSearch(String q) {
@@ -365,21 +441,8 @@ class SocialService {
     return ClockCmd(
         '$name ko WhatsApp par ye message likhun: $msg. Haan ya cancel bolo.',
         () async {
-      String? number;
-      try {
-        final st =
-            await FlutterContacts.permissions.request(PermissionType.read);
-        if (st == PermissionStatus.granted) {
-          final list = await FlutterContacts.getAll(
-            properties: {ContactProperty.name, ContactProperty.phone},
-          );
-          number = _findNumber(list, name);
-        }
-      } catch (_) {}
-      if (number == null) {
-        await _open(_apps[3]);
-        return;
-      }
+      final number = await _lookup(name);
+      if (number == null) return;
       var n = number.replaceAll(RegExp(r'[^\d]'), '');
       if (n.length == 10) n = '91$n';
       await _view(
@@ -409,24 +472,8 @@ class SocialService {
 
   static ClockCmd _callByName(String name) {
     return ClockCmd('$name ko call laga raha hoon.', () async {
-      String? number;
-      try {
-        final st =
-            await FlutterContacts.permissions.request(PermissionType.read);
-        if (st == PermissionStatus.granted) {
-          final list = await FlutterContacts.getAll(
-            properties: {ContactProperty.name, ContactProperty.phone},
-          );
-          number = _findNumber(list, name);
-        }
-      } catch (_) {}
-      if (number == null) {
-        try {
-          await AndroidIntent(action: 'android.intent.action.DIAL', data: 'tel:')
-              .launch();
-        } catch (_) {}
-        return;
-      }
+      final number = await _lookup(name);
+      if (number == null) return;
       await _callNow(number.replaceAll(RegExp(r'[\s\-]'), ''));
     });
   }
