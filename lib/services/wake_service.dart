@@ -37,4 +37,61 @@ class WakeService {
       return false;
     }
   }
+
+  /// App ke bahar bole gaye hukm aur patti dabane ki khabar yahan aati hai.
+  static void listenCommands(
+      {required Future<void> Function(String) onCommand,
+      required Future<void> Function() onCancel}) {
+    try {
+      _ch.setMethodCallHandler((call) async {
+        if (call.method == 'command') {
+          await onCommand('${call.arguments}');
+        } else if (call.method == 'cancel') {
+          await onCancel();
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// App band thi tab "Vedant ..." ke saath bola gaya hukm.
+  static Future<String?> takeCommand() async {
+    try {
+      return await _ch.invokeMethod<String>('takeCommand');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// App ko saamne laaye bina ek vakya suno. Kuch na suna to null.
+  static Future<String?> hear(String locale) async {
+    try {
+      return await _ch.invokeMethod<String>(
+          'hear', {'lang': locale.replaceAll('_', '-')});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Doosre app ke upar wali patti me likho.
+  static Future<void> show(String text) async {
+    try {
+      await _ch.invokeMethod('show', {'text': text});
+    } catch (_) {}
+  }
+
+  /// Baat chal rahi hai: wake word abhi mat suno. Service na ho to false.
+  static Future<bool> hold() async {
+    try {
+      return await _ch.invokeMethod<bool>('hold') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Baat khatam: patti hatao aur dobara "Vedant" suno.
+  static Future<void> done() async {
+    try {
+      await _ch.invokeMethod('done');
+    } catch (_) {}
+  }
 }
