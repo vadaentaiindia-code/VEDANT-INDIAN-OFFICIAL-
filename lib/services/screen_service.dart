@@ -26,17 +26,19 @@ class ScreenService {
     'sunao', 'sunaao', 'batao', 'read', 'the', 'this', 'ye', 'yeh', 'ko',
     'karo', 'do', 'dikh', 'raha', 'hai', 'kya', 'likha', 'पढ़ो', 'पढ़', 'पढ़कर',
     'कर', 'के', 'सुनाओ', 'बताओ', 'ये', 'यह', 'को', 'क्या', 'लिखा', 'है',
-    'on', 'my', 'out', 'loud', 'par', 'pe', 'पर', 'पे',
+    'on', 'my', 'out', 'loud', 'par', 'pe', 'पर', 'पे', 'zara', 'जरा', 'ज़रा',
   };
   static const _scrollWords = {
     'scroll', 'स्क्रॉल', 'स्क्रोल', 'karo', 'करो', 'kar', 'do', 'दो', 'down',
     'up', 'neeche', 'niche', 'nichey', 'upar', 'uper', 'नीचे', 'ऊपर', 'thoda',
-    'थोड़ा', 'aur', 'और', 'screen', 'स्क्रीन', 'ko', 'को', 'please',
+    'थोड़ा', 'aur', 'और', 'screen', 'स्क्रीन', 'ko', 'को', 'please', 'zara',
+    'जरा', 'ज़रा', 'थोडा', 'ki', 'taraf', 'की', 'तरफ', 'ek', 'baar', 'एक', 'बार',
+    'jao', 'जाओ',
   };
   static const _backWords = {
     'peeche', 'piche', 'pichhe', 'पीछे', 'back', 'jao', 'जाओ', 'chalo', 'चलो',
     'karo', 'करो', 'go', 'ek', 'baar', 'एक', 'बार', 'page', 'screen', 'par',
-    'pe', 'चले',
+    'pe', 'चले', 'wapas', 'vapas', 'वापस', 'वापिस', 'jaao', 'zara', 'जरा',
   };
   static const _homeWords = {
     'home', 'होम', 'screen', 'स्क्रीन', 'jao', 'जाओ', 'chalo', 'चलो', 'go',
@@ -62,11 +64,18 @@ class ScreenService {
         ])) {
       return 'read';
     }
-    if (only(_scrollWords) && any(['scroll', 'स्क्रॉल', 'स्क्रोल'])) {
+    // "neeche karo" / "upar jao" bhi scroll hi hai
+    if (only(_scrollWords) &&
+        (any(['scroll', 'स्क्रॉल', 'स्क्रोल']) ||
+            (any(['neeche', 'niche', 'nichey', 'नीचे', 'upar', 'uper', 'ऊपर']) &&
+                any(['karo', 'करो', 'jao', 'जाओ'])))) {
       return any(['up', 'upar', 'uper', 'ऊपर']) ? 'up' : 'down';
     }
     if (only(_backWords) &&
-        any(['peeche', 'piche', 'pichhe', 'पीछे', 'back']) &&
+        any([
+          'peeche', 'piche', 'pichhe', 'पीछे', 'back', 'wapas', 'vapas', 'वापस',
+          'वापिस',
+        ]) &&
         any(['jao', 'जाओ', 'chalo', 'चलो', 'karo', 'करो', 'go'])) {
       return 'back';
     }
