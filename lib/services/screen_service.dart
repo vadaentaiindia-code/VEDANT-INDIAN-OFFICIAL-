@@ -65,6 +65,14 @@ class ScreenService {
         !w.any(_notTap.difference({'kya', 'क्या'}).contains)) {
       return 'notifications';
     }
+    if (w.length <= 6 &&
+        any(['orb', 'ऑर्ब', 'bubble', 'बबल']) &&
+        !w.any(_notTap.contains)) {
+      if (any(['band', 'बंद', 'hatao', 'हटाओ', 'off', 'ऑफ'])) return 'orb_off';
+      if (any(['chalu', 'चालू', 'on', 'ऑन', 'dikhao', 'दिखाओ', 'lagao', 'लगाओ'])) {
+        return 'orb_on';
+      }
+    }
     if (only(_readWords) &&
         any(['screen', 'स्क्रीन']) &&
         any([
