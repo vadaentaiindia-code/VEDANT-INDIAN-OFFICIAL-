@@ -10,7 +10,7 @@ class QuickCommands {
 
   static const _music = {
     'gaana', 'gana', 'gaane', 'gane', 'gaano', 'song', 'songs', 'music',
-    'गाना', 'गाने', 'गानों', 'गीत', 'संगीत', 'म्यूजिक', 'म्यूज़िक', 'सॉन्ग',
+    'गाना', 'गाने', 'गानों', 'गीत', 'संगीत', 'म्यूजिक', 'म्यूज़िक', 'सॉन्ग', 'सांग', 'सोंग',
   };
   static const _play = {
     'chalao', 'chala', 'chalado', 'chalu', 'play', 'bajao', 'baja', 'bajado',
@@ -65,8 +65,11 @@ class QuickCommands {
     'message', 'msg', 'क्या', 'कैसे', 'क्यों', 'मत', 'नहीं', 'मैसेज',
   };
 
+  // "पॉज़" aur "पॉज" ek hi maane jaayein (nukta hata do)
   static List<String> _words(String text) => text
       .toLowerCase()
+      .replaceAll('\u093c', '')
+      .replaceAll('\u095b', 'ज')
       .split(RegExp(r'[\s,.!?।]+'))
       .where((w) => w.isNotEmpty)
       .toList();
@@ -85,7 +88,7 @@ class QuickCommands {
     if (w.length <= 6 && any(_stop) && (media || paused)) {
       return _key('pause', 'Gaana rok raha hoon.');
     }
-    if (w.length <= 5 && any(_next) && (media || w.contains('skip'))) {
+    if (w.length <= 5 && any(_next) && (media || w.contains('skip') || w.length <= 3)) {
       return _key('next', 'Agla gaana laga raha hoon.');
     }
     if (w.length <= 5 && any(_prev) && media) {
@@ -120,6 +123,14 @@ class QuickCommands {
     if (music) return resume();
     // ruka hua video chalao; "youtube chalao" me app hi kholna hai
     return video && !youtube ? _key('play', 'Video chala raha hoon.') : null;
+  }
+
+  static Future<bool> isPlaying() async {
+    try {
+      return await _ch.invokeMethod<bool>('isPlaying') ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> media(String key) async {
