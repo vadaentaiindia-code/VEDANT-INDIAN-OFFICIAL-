@@ -76,6 +76,24 @@ const List<Agent> kAgents = [
         'You are VEDANT AI, a warm, polished and highly capable personal assistant. Be clear, accurate and concise.$_spoken',
   ),
   Agent(
+    id: 'meera',
+    name: 'Meera',
+    tagline: 'Pyari, samajhdar dost',
+    pitch: 1.2,
+    rate: 0.5,
+    skin: AgentSkin(
+      kind: 'meera',
+      acc: Color(0xFFFF7EB6),
+      acc2: Color(0xFFB46CFF),
+      deep: Color(0xFF2A0B2E),
+      glow: Color(0xFFFF7EB6),
+      bg: Color(0xFF0E0714),
+      blobs: [Color(0xFFFF7EB6), Color(0xFFB46CFF), Color(0xFF6A3FA0)],
+    ),
+    prompt:
+        'You are MEERA AI, a warm, caring and cheerful Indian woman assistant, like a thoughtful friend. Be gentle, clear and helpful, and keep replies short.$_spoken',
+  ),
+  Agent(
     id: 'jarvis',
     name: 'Jarvis',
     tagline: 'Calm, witty AI butler',
