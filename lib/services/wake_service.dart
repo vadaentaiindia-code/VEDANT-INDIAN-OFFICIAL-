@@ -45,7 +45,8 @@ class WakeService {
     try {
       _ch.setMethodCallHandler((call) async {
         if (call.method == 'command') {
-          await onCommand('${call.arguments}');
+          // turant "mil gaya" lautao, warna service app kholne lagegi
+          onCommand('${call.arguments}');
         } else if (call.method == 'cancel') {
           await onCancel();
         }
