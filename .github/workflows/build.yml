@@ -186,6 +186,7 @@ jobs:
                   if (label.isEmpty()) return mapOf("status" to "notfound")
                   val found = find(root, 0) { it == label }
                       ?: find(root, 0) { label.length >= 3 && it.length <= 40 && it.contains(label) }
+                      ?: find(root, 0) { label.length >= 3 && it.length <= 100 && it.startsWith("$label ") }
                       ?: return mapOf("status" to "notfound")
                   val name = (found.text ?: found.contentDescription)?.toString()?.lowercase() ?: ""
                   if (risky.containsMatchIn(label) || risky.containsMatchIn(name)) return mapOf("status" to "risky")
@@ -334,6 +335,14 @@ jobs:
                   super.onStart()
                   VedantWakeService.appVisible = true
                   VedantWakeService.instance?.release()
+                  VedantWakeService.instance?.finishHearing(null, false)
+                  VedantWakeService.instance?.hideBubble()
+              }
+
+              override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                  VedantWakeService.dart = null
+                  VedantWakeService.instance?.endSession()
+                  super.cleanUpFlutterEngine(flutterEngine)
               }
 
               override fun onStop() {
@@ -450,8 +459,9 @@ jobs:
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                   super.configureFlutterEngine(flutterEngine)
-                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vedant/accessibility")
-                      .setMethodCallHandler { call, result ->
+                  val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vedant/accessibility")
+                  VedantWakeService.dart = channel
+                  channel.setMethodCallHandler { call, result ->
                           when (call.method) {
                               "isEnabled" -> result.success(VedantAccessibilityService.instance != null)
                               "clickSend" -> result.success(VedantAccessibilityService.instance?.clickSend() ?: false)
@@ -487,10 +497,15 @@ jobs:
                                   } else if (action == "home") {
                                       result.success(service.status(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)))
                                   } else {
-                                      // VEDANT peeche, pichla app samne
-                                      moveTaskToBack(true)
+                                      // VEDANT samne ho to peeche jaaye; bahar se aaya hukm ho to kuch hilana nahi
+                                      val wait = if (VedantWakeService.appVisible) {
+                                          moveTaskToBack(true)
+                                          900L
+                                      } else {
+                                          250L
+                                      }
                                       Handler(Looper.getMainLooper()).postDelayed(
-                                          { result.success(service.screen(action, call.argument<String>("label") ?: "")) }, 900L
+                                          { result.success(service.screen(action, call.argument<String>("label") ?: "")) }, wait
                                       )
                                   }
                               }
@@ -554,6 +569,33 @@ jobs:
                               "nextAlarm" -> result.success(
                                   getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime
                               )
+                              "hear" -> {
+                                  val wake = VedantWakeService.instance
+                                  if (wake == null) {
+                                      result.success(null)
+                                  } else {
+                                      VedantWakeService.language = call.argument<String>("lang") ?: "hi-IN"
+                                      wake.hear { text, _ -> result.success(text) }
+                                  }
+                              }
+                              "show" -> {
+                                  VedantWakeService.instance?.show(call.argument<String>("text") ?: "")
+                                  result.success(null)
+                              }
+                              "hold" -> {
+                                  VedantWakeService.instance?.hold()
+                                  result.success(VedantWakeService.instance != null)
+                              }
+                              "done" -> {
+                                  VedantWakeService.instance?.endSession()
+                                  result.success(null)
+                              }
+                              "takeCommand" -> {
+                                  val text = VedantWakeService.pending
+                                  VedantWakeService.pending = null
+                                  val fresh = SystemClock.elapsedRealtime() - VedantWakeService.pendingAt < 60000L
+                                  result.success(if (fresh) text else null)
+                              }
                               "consumeWake" -> {
                                   val at = VedantWakeService.wakeAt
                                   VedantWakeService.wakeAt = 0L
@@ -613,6 +655,7 @@ jobs:
           echo "$PKGLINE" > "$DIR/VedantWakeService.kt"
           cat >> "$DIR/VedantWakeService.kt" <<'EOF'
 
+          import android.app.KeyguardManager
           import android.app.Notification
           import android.app.NotificationChannel
           import android.app.NotificationManager
@@ -620,11 +663,25 @@ jobs:
           import android.app.Service
           import android.content.Intent
           import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.media.AudioManager
+          import android.media.ToneGenerator
           import android.os.Build
+          import android.os.Bundle
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.os.PowerManager
           import android.os.SystemClock
+          import android.provider.Settings
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.widget.TextView
+          import io.flutter.plugin.common.MethodChannel
           import org.json.JSONArray
           import org.json.JSONObject
           import org.vosk.Model
@@ -638,18 +695,32 @@ jobs:
                   var instance: VedantWakeService? = null
                   var appVisible = false
                   var wakeAt = 0L
+                  // app ke andar ka Dart, jab tak app zinda hai
+                  var dart: MethodChannel? = null
+                  // app band thi tab bola gaya hukm
+                  var pending: String? = null
+                  var pendingAt = 0L
+                  var language = "hi-IN"
                   private const val CHANNEL = "vedant_wake"
                   private const val STOP = "vedant.STOP_WAKE"
               }
 
               private val handler = Handler(Looper.getMainLooper())
               private val retry = Runnable { listen() }
+              private val giveUp = Runnable { endSession() }
+              private val tooLong = Runnable { finishHearing(null, false) }
               private var words = listOf<String>()
               private var model: Model? = null
               private var recognizer: Recognizer? = null
               private var speech: SpeechService? = null
               private var loading = false
               private var destroyed = false
+
+              // baat-cheet chal rahi ho to wake word nahi sunte (apni hi awaaz se na jage)
+              private var busy = false
+              private var ear: SpeechRecognizer? = null
+              private var heard: ((String?, Boolean) -> Unit)? = null
+              private var bubble: TextView? = null
 
               override fun onBind(intent: Intent?): IBinder? = null
 
@@ -721,7 +792,7 @@ jobs:
               private fun listen() {
                   handler.removeCallbacks(retry)
                   val m = model ?: return
-                  if (destroyed || appVisible || speech != null) return
+                  if (destroyed || appVisible || busy || speech != null) return
                   try {
                       val grammar = JSONArray(words + "[unk]").toString()
                       val r = Recognizer(m, 16000.0f, grammar)
@@ -754,7 +825,47 @@ jobs:
                   if (words.any { text.contains(it) }) wake()
               }
 
+              // "Vedant" suna: app saamne laaye bina, isi screen par hukm suno
               private fun wake() {
+                  release()
+                  val power = getSystemService(PowerManager::class.java)
+                  val lock = getSystemService(KeyguardManager::class.java)
+                  if (!power.isInteractive || lock.isKeyguardLocked || !SpeechRecognizer.isRecognitionAvailable(this)) {
+                      openApp()
+                      return
+                  }
+                  hold()
+                  show("Boliye...")
+                  beep()
+                  handler.postDelayed({
+                      if (busy) hear { text, broken -> if (busy) wakeHeard(text, broken) }
+                  }, 250L)
+              }
+
+              private fun wakeHeard(text: String?, broken: Boolean) {
+                  if (broken) {
+                      // is phone par peeche se sunna na chale to purana tareeka
+                      endSession()
+                      openApp()
+                      return
+                  }
+                  if (text == null || text.isBlank()) {
+                      endSession()
+                      return
+                  }
+                  show(text)
+                  val app = dart
+                  if (app != null) {
+                      app.invokeMethod("command", text)
+                  } else {
+                      pending = text
+                      pendingAt = SystemClock.elapsedRealtime()
+                      endSession()
+                      openApp()
+                  }
+              }
+
+              private fun openApp() {
                   release()
                   wakeAt = SystemClock.elapsedRealtime()
                   try {
@@ -764,6 +875,153 @@ jobs:
                   }
                   // app na khule to dobara sunna shuru
                   handler.postDelayed(retry, 20000)
+              }
+
+              fun hold() {
+                  busy = true
+                  release()
+                  handler.removeCallbacks(giveUp)
+                  handler.postDelayed(giveUp, 180000L)
+              }
+
+              fun endSession() {
+                  handler.removeCallbacks(giveUp)
+                  busy = false
+                  finishHearing(null, false)
+                  hideBubble()
+                  if (!appVisible) listenLater()
+              }
+
+              // ek vakya suno; done(text, kharab) theek ek baar bulaya jaata hai
+              fun hear(done: (String?, Boolean) -> Unit) {
+                  finishHearing(null, false)
+                  hold()
+                  heard = done
+                  handler.postDelayed(tooLong, 30000L)
+                  startEar(true)
+              }
+
+              private fun startEar(mayRetry: Boolean) {
+                  if (heard == null || ear != null) return
+                  try {
+                      val r = SpeechRecognizer.createSpeechRecognizer(this)
+                      ear = r
+                      r.setRecognitionListener(object : android.speech.RecognitionListener {
+                          override fun onResults(results: Bundle?) {
+                              if (ear !== r) return
+                              finishHearing(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull(), false)
+                          }
+
+                          override fun onPartialResults(partialResults: Bundle?) {
+                              if (ear !== r) return
+                              val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                              if (text != null && text.isNotBlank()) show(text)
+                          }
+
+                          override fun onError(error: Int) {
+                              if (ear !== r) return
+                              if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && mayRetry) {
+                                  r.destroy()
+                                  ear = null
+                                  handler.postDelayed({ startEar(false) }, 600L)
+                                  return
+                              }
+                              val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                              finishHearing(null, !quiet)
+                          }
+
+                          override fun onReadyForSpeech(params: Bundle?) {}
+                          override fun onBeginningOfSpeech() {}
+                          override fun onRmsChanged(rmsdB: Float) {}
+                          override fun onBufferReceived(buffer: ByteArray?) {}
+                          override fun onEndOfSpeech() {}
+                          override fun onEvent(eventType: Int, params: Bundle?) {}
+                      })
+                      r.startListening(
+                          Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                              .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                              .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                              .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                              .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                      )
+                  } catch (e: Exception) {
+                      finishHearing(null, true)
+                  }
+              }
+
+              fun finishHearing(text: String?, broken: Boolean) {
+                  handler.removeCallbacks(tooLong)
+                  val done = heard
+                  heard = null
+                  val r = ear
+                  ear = null
+                  try {
+                      r?.destroy()
+                  } catch (e: Exception) {
+                  }
+                  done?.invoke(text, broken)
+              }
+
+              private fun beep() {
+                  try {
+                      val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
+                      tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                      handler.postDelayed({ tone.release() }, 400L)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              // screen ke upar chhoti patti; dabane par band
+              fun show(text: String) {
+                  if (appVisible || !Settings.canDrawOverlays(this)) return
+                  val view = bubble ?: makeBubble() ?: return
+                  view.text = text
+              }
+
+              private fun makeBubble(): TextView? {
+                  val dp = resources.displayMetrics.density
+                  val view = TextView(this)
+                  view.setTextColor(Color.WHITE)
+                  view.textSize = 15f
+                  view.maxLines = 3
+                  view.setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+                  val shape = GradientDrawable()
+                  shape.setColor(Color.parseColor("#F0161A2E"))
+                  shape.setCornerRadius(22 * dp)
+                  view.background = shape
+                  view.setOnClickListener {
+                      endSession()
+                      dart?.invokeMethod("cancel", null)
+                  }
+                  @Suppress("DEPRECATION")
+                  val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                      else WindowManager.LayoutParams.TYPE_PHONE
+                  // NOT_FOCUSABLE: neeche wala app hi "active" rehta hai, isliye scroll/back usi par chalte hain
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      type,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                  params.y = (40 * dp).toInt()
+                  return try {
+                      getSystemService(WindowManager::class.java).addView(view, params)
+                      bubble = view
+                      view
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              fun hideBubble() {
+                  val view = bubble ?: return
+                  bubble = null
+                  try {
+                      getSystemService(WindowManager::class.java).removeView(view)
+                  } catch (e: Exception) {
+                  }
               }
 
               override fun onPartialResult(hypothesis: String?) {
@@ -785,6 +1043,10 @@ jobs:
 
               override fun onDestroy() {
                   destroyed = true
+                  busy = false
+                  finishHearing(null, false)
+                  hideBubble()
+                  handler.removeCallbacks(giveUp)
                   release()
                   model?.close()
                   model = null
