@@ -400,9 +400,19 @@ class SocialService {
     return q.replaceFirst(_kiPrefix, '').trim();
   }
 
+  // wa.me ko desh code wala number chahiye: 0 hatao, 10 ank ho to 91 lagao
+  static String _waNumber(String raw) {
+    var n = raw.replaceAll(RegExp(r'[^\d]'), '');
+    if (n.startsWith('00')) {
+      n = n.substring(2);
+    } else if (n.startsWith('0')) {
+      n = n.substring(1);
+    }
+    return n.length == 10 ? '91$n' : n;
+  }
+
   static ClockCmd _whatsappChat(String t, String num) {
-    var n = num.replaceAll('+', '');
-    if (n.length == 10) n = '91$n';
+    final n = _waNumber(num);
 
     String msg = '';
     final m = RegExp(r'(message|msg|likho|मैसेज|लिखो)\s+(.+)$',
@@ -452,8 +462,7 @@ class SocialService {
   static ClockCmd whatsappTo(String name, String msg) => ContactCmd(() async {
         final number = await _lookup(name);
         if (number == null) return _fail();
-        var n = number.replaceAll(RegExp(r'[^\d]'), '');
-        if (n.length == 10) n = '91$n';
+        final n = _waNumber(number);
         return ClockCmd(
             '$_found ko WhatsApp message "$msg" bhejun? Haan ya cancel bolo.',
             () async {
@@ -531,6 +540,25 @@ class SocialService {
   }
 
   static Future<void> _view(String url, String package) async {
+    // pehle seedha usi app me (WhatsApp Business bhi), warna browser
+    final packages = [
+      package,
+      if (package == 'com.whatsapp') 'com.whatsapp.w4b',
+    ];
+    for (final p in packages) {
+      try {
+        final intent = AndroidIntent(
+          action: 'action_view',
+          data: url,
+          package: p,
+          flags: <int>[Flag.FLAG_ACTIVITY_NEW_TASK],
+        );
+        if (await intent.canResolveActivity() == true) {
+          await intent.launch();
+          return;
+        }
+      } catch (_) {}
+    }
     try {
       if (await launchUrl(Uri.parse(url),
           mode: LaunchMode.externalApplication)) {
