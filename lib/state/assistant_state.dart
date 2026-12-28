@@ -11,6 +11,7 @@ import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
 import '../services/screen_service.dart';
 import '../services/social_service.dart';
+import '../services/routine_service.dart';
 import '../services/speaking_style.dart';
 import '../services/voice_service.dart';
 import '../services/wake_service.dart';
@@ -591,7 +592,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _performing = true;
     try {
       await cmd.run();
-      problem = SocialService.takeProblem();
+      problem = SocialService.takeProblem() ?? RoutineService.takeProblem();
     } catch (_) {
       problem = 'Ye command abhi nahi chal payi.';
     }
@@ -703,6 +704,15 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     transcript = t;
     orb = OrbState.thinking;
     notifyListeners();
+
+    // "phir" se jude kai step wale kaam
+    final routine = await RoutineService.parse(t);
+    if (_cancelled) return;
+    if (routine != null) {
+      chat.addLocal(t, routine.reply);
+      await _runCommand(routine);
+      return;
+    }
 
     // screen padho, scroll, back, home
     final screen = ScreenService.match(t);
