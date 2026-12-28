@@ -212,6 +212,12 @@ jobs:
               }
 
               private fun listen() {
+                  // background sunna on ho to app mat kholo
+                  val ear = VedantWakeService.instance
+                  if (ear != null && !VedantWakeService.appVisible) {
+                      ear.tapWake()
+                      return
+                  }
                   VedantWakeService.wakeAt = android.os.SystemClock.elapsedRealtime()
                   try {
                       startActivity(Intent(this, VedantWakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1029,6 +1035,15 @@ jobs:
                       calledMeera = text.contains("मीरा")
                       wake()
                   }
+              }
+
+              // bubble dabaya: chal raha kaam roko, app khole bina yahin suno
+              fun tapWake() {
+                  dart?.invokeMethod("cancel", null)
+                  handler.postDelayed({
+                      calledMeera = false
+                      wake()
+                  }, 400L)
               }
 
               // "Vedant" suna: app saamne laaye bina, isi screen par hukm suno
