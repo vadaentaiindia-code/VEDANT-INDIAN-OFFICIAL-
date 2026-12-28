@@ -45,7 +45,7 @@ class ScreenService {
     'to', 'par', 'pe', 'पर', 'पे', 'karo', 'करो', 'ko',
   };
 
-  /// 'read', 'down', 'up', 'back', 'home' ya null.
+  /// 'notifications', 'read', 'down', 'up', 'back', 'home' ya null.
   static String? match(String text) {
     final w = text
         .toLowerCase()
@@ -56,6 +56,15 @@ class ScreenService {
     bool only(Set<String> allowed) => w.every(allowed.contains);
     bool any(List<String> keys) => w.any(keys.contains);
 
+    if (w.length <= 7 &&
+        any(['notification', 'notifications', 'नोटिफिकेशन', 'नोटिफिकेशंस']) &&
+        any([
+          'padho', 'padh', 'sunao', 'sunaao', 'batao', 'read', 'check', 'पढ़ो',
+          'पढ़', 'सुनाओ', 'बताओ', 'चेक',
+        ]) &&
+        !w.any(_notTap.difference({'kya', 'क्या'}).contains)) {
+      return 'notifications';
+    }
     if (only(_readWords) &&
         any(['screen', 'स्क्रीन']) &&
         any([
@@ -128,18 +137,37 @@ class ScreenService {
     Map<String, dynamic>? r;
     try {
       r = await _ch.invokeMapMethod<String, dynamic>(
-          'screen', {'action': action, 'label': label});
+          action == 'notifications' ? 'notifications' : 'screen',
+          {'action': action, 'label': label});
     } catch (_) {}
 
     ScreenResult tell(String m) => ScreenResult(m, say: m);
 
     switch (r?['status']) {
       case 'ok':
-        if (action != 'read') return const ScreenResult('Ho gaya.');
+        final alerts = action == 'notifications';
+        if (action != 'read' && !alerts) return const ScreenResult('Ho gaya.');
         final text = '${r?['text'] ?? ''}'.trim();
-        if (text.isEmpty) return tell('Screen par padhne layak kuch nahi mila.');
-        return ScreenResult('Screen padhkar suna raha hoon.', content: text);
+        if (text.isEmpty) {
+          return tell(alerts
+              ? 'Koi nayi notification nahi hai.'
+              : 'Screen par padhne layak kuch nahi mila.');
+        }
+        return ScreenResult(
+            alerts
+                ? 'Notifications suna raha hoon.'
+                : 'Screen padhkar suna raha hoon.',
+            content: text);
       case 'off':
+        if (action == 'notifications') {
+          try {
+            await const AndroidIntent(
+                    action:
+                        'android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS')
+                .launch();
+          } catch (_) {}
+          return tell('Pehle VEDANT AI ko notification access dijiye.');
+        }
         try {
           await const AndroidIntent(
                   action: 'android.settings.ACCESSIBILITY_SETTINGS')
