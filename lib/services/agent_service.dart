@@ -7,6 +7,7 @@ import 'phone_service.dart';
 import 'quick_commands.dart';
 import 'reminder_service.dart';
 import 'social_service.dart';
+import 'weather_service.dart';
 
 /// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
 class ScreenCmd extends ClockCmd {
@@ -42,7 +43,7 @@ class AgentService {
         'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}, ${week[n.weekday - 1]}. '
         'The user speaks casually and in many different ways, and speech recognition makes spelling mistakes; work out what they mean. '
         'Follow-ups such as "aur tez", "isko band karo" or "phir se" refer to the previous request. '
-        'For live information (weather, news, prices, scores) call web_search instead of guessing. '
+        'For weather call weather; if no city is known, ask for it. For news, prices and scores call web_search instead of guessing. '
         'For "remind me" requests use set_reminder; if the date or time is missing, ask for it. '
         'For battery, time, date, storage or saved reminders use phone_info. '
         'When the user asks you to remember a fact about them use save_memory, to forget one use delete_memory. '
@@ -138,6 +139,8 @@ class AgentService {
             'tap_button',
             'Tap a button or item on the current screen. Only when the user asks to tap, press or click it.',
             {'label': _str('Text written on the button')}),
+        _tool('weather', 'Current weather and today\'s forecast for a city.',
+            {'city': _str('City name in English')}),
         _tool('web_search', 'Show Google search results for a question or topic.',
             {'query': _str('Search words')}),
         _tool('open_settings', 'Open a phone settings page.',
@@ -264,17 +267,27 @@ class AgentService {
 
       switch (c['name']) {
         case 'call_contact':
-          if (s('name').isEmpty) break;
-          confirm = true;
-          add(screen, '${s('name')} ko call',
-              SocialService.callContact(s('name')),
-              '${s('name')} ko call laga raha hoon');
-          break;
         case 'whatsapp_message':
-          if (s('name').isEmpty || s('message').isEmpty) break;
+          final isCall = c['name'] == 'call_contact';
+          if (s('name').isEmpty || (!isCall && s('message').isEmpty)) break;
+          final found = await ((isCall
+                  ? SocialService.callContact(s('name'))
+                  : SocialService.whatsappTo(s('name'), s('message')))
+              as ContactCmd)
+              .resolve();
+          if (!SocialService.needsConfirm(found.reply)) {
+            problems.add(found.reply);
+            break;
+          }
           confirm = true;
-          add(screen, '${s('name')} ko WhatsApp message "${s('message')}"',
-              SocialService.whatsappTo(s('name'), s('message')));
+          add(
+              screen,
+              found.reply.replaceFirst(
+                  RegExp(r' (karun|bhejun)\? Haan ya cancel bolo\.$'), ''),
+              found);
+          break;
+        case 'weather':
+          answers.add(await WeatherService.read(s('city')));
           break;
         case 'set_alarm':
           final h = i('hour'), m = i('minute') ?? 0;

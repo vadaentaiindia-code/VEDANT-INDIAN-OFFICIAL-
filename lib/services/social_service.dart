@@ -16,6 +16,12 @@ class _App {
   const _App(this.name, this.keys, this.package, this.scheme, this.web);
 }
 
+/// Call/message se pehle contact dhundh kar uska saved naam poochne wala kaam.
+class ContactCmd extends ClockCmd {
+  final Future<ClockCmd> Function() resolve;
+  ContactCmd(this.resolve) : super('', () async {});
+}
+
 class SocialService {
   static const _apps = [
     _App('YouTube', ['youtube', 'यूट्यूब', 'यूटयूब'], 'com.google.android.youtube',
@@ -327,6 +333,7 @@ class SocialService {
   }
 
   static String? _problem;
+  static String _found = '';
 
   /// Aakhri call ya message kyun nahi ho paya (ek hi baar milta hai).
   static String? takeProblem() {
@@ -352,6 +359,11 @@ class SocialService {
         _problem = _many
             ? '$name naam ke ek se zyada number mile. Poora naam boliye.'
             : '$name naam ka contact nahi mila. Naam dobara boliye.';
+      } else {
+        _found = list
+                .firstWhere((c) => c.phones.any((p) => p.number == number))
+                .displayName ??
+            name;
       }
       return number;
     } catch (_) {
@@ -437,19 +449,22 @@ class SocialService {
 
   static ClockCmd youtubeSearch(String q) => _youtubeSearch(q);
 
-  static ClockCmd whatsappTo(String name, String msg) {
-    return ClockCmd(
-        '$name ko WhatsApp par ye message likhun: $msg. Haan ya cancel bolo.',
-        () async {
-      final number = await _lookup(name);
-      if (number == null) return;
-      var n = number.replaceAll(RegExp(r'[^\d]'), '');
-      if (n.length == 10) n = '91$n';
-      await _view(
-          'https://wa.me/$n?text=${Uri.encodeComponent(msg)}', 'com.whatsapp');
-      await AccessibilityBridge.autoSend();
-    });
-  }
+  static ClockCmd whatsappTo(String name, String msg) => ContactCmd(() async {
+        final number = await _lookup(name);
+        if (number == null) return _fail();
+        var n = number.replaceAll(RegExp(r'[^\d]'), '');
+        if (n.length == 10) n = '91$n';
+        return ClockCmd(
+            '$_found ko WhatsApp message "$msg" bhejun? Haan ya cancel bolo.',
+            () async {
+          await _view('https://wa.me/$n?text=${Uri.encodeComponent(msg)}',
+              'com.whatsapp');
+          await AccessibilityBridge.autoSend();
+        });
+      });
+
+  static ClockCmd _fail() =>
+      ClockCmd(takeProblem() ?? 'Contact nahi mila.', () async {});
 
   static Future<void> _callNow(String num) async {
     var ok = false;
@@ -470,13 +485,12 @@ class SocialService {
     return ClockCmd('Call laga raha hoon.', () => _callNow(num));
   }
 
-  static ClockCmd _callByName(String name) {
-    return ClockCmd('$name ko call laga raha hoon.', () async {
-      final number = await _lookup(name);
-      if (number == null) return;
-      await _callNow(number.replaceAll(RegExp(r'[\s\-]'), ''));
-    });
-  }
+  static ClockCmd _callByName(String name) => ContactCmd(() async {
+        final number = await _lookup(name);
+        if (number == null) return _fail();
+        return ClockCmd('$_found ko call karun? Haan ya cancel bolo.',
+            () => _callNow(number.replaceAll(RegExp(r'[\s\-]'), '')));
+      });
 
   static Future<bool> _launcher(String pkg) async {
     try {
