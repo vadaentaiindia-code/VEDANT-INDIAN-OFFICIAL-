@@ -24,7 +24,8 @@ class VoiceService {
   DateTime _gemOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   String locale = 'hi_IN';
-  bool useGemini = true;
+  // phone ki awaaz turant bolti hai; Gemini awaaz Settings se chalu hoti hai
+  bool useGemini = false;
   String geminiVoice = 'Kore';
 
   /// Kis andaaz me bole; bola nahi jaata.
@@ -34,9 +35,13 @@ class VoiceService {
   void Function(String)? onError;
   List<Map<String, String>> voices = [];
 
+  bool get isListening => _stt.isListening;
+
   Future<bool> init() async {
     if (_ready) return true;
     try {
+      // bolna khatam hone tak rukna; warna mic apni hi awaaz sun leta hai
+      await _tts.awaitSpeakCompletion(true);
       _ready = await _stt.initialize(
         onStatus: _handleStatus,
         onError: (e) => onError?.call(e.errorMsg),
@@ -48,7 +53,6 @@ class VoiceService {
               list.map((l) => l.localeId.replaceAll('-', '_')).toList();
         } catch (_) {}
       }
-      await _tts.awaitSpeakCompletion(true);
     } catch (_) {
       _ready = false;
     }
@@ -121,7 +125,7 @@ class VoiceService {
       await _stt.listen(
         localeId: _pick(locale),
         listenFor: Duration(seconds: continuous ? 120 : 30),
-        pauseFor: Duration(seconds: continuous ? 10 : 3),
+        pauseFor: Duration(seconds: continuous ? 10 : 2),
         listenOptions: SpeechListenOptions(
           partialResults: true,
           cancelOnError: false,
@@ -237,7 +241,7 @@ class VoiceService {
                   },
                 }),
               )
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 8));
           if (res.statusCode != 200) {
             lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
             if (styled && res.statusCode == 400) continue;
@@ -296,7 +300,7 @@ class VoiceService {
               },
             }),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) {
         lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
         return null;
@@ -362,7 +366,8 @@ class VoiceService {
     if (!deviceOnly) {
       final ok = await _geminiSpeak(clean, id);
       if (ok) return;
-      _gemOffUntil = DateTime.now().add(const Duration(seconds: 45));
+      // limit khatam ho to baar baar koshish me der na lage
+      _gemOffUntil = DateTime.now().add(const Duration(minutes: 5));
     }
     if (id != _speakId) return;
     // phone ki awaaz "*" aur "#" ko bolkar na padhe
