@@ -24,6 +24,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     chat.addListener(_syncVoice);
     _syncVoice();
     VoiceStudio.instance.cfg('jarvis'); // saved awaaz pehle se load ho jaaye
+    WakeService.listenCommands(
+        onCommand: _remoteCommand, onCancel: () => stop());
     _load();
   }
 
@@ -58,6 +60,21 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   bool _screenTask = false; // screen ka kaam: app peeche jaane par mat roko
   int _run = 0;
   bool _reasked = false;
+  bool cloudVoice = false; // Gemini awaaz: acchi, par der se
+  bool _remote = false; // baat app ke bahar (doosre app ke upar) chal rahi hai
+  bool _performing = false; // apne hi hukm se doosra app khul sakta hai
+  int _ear = 0;
+  String _bubble = '';
+
+  /// App ke bahar baat ho to jo yahan dikhta hai wahi patti me bhi.
+  @override
+  void notifyListeners() {
+    if (_remote && transcript.isNotEmpty && transcript != _bubble) {
+      _bubble = transcript;
+      WakeService.show(transcript);
+    }
+    super.notifyListeners();
+  }
 
   SpeakingStyle get _style => SpeakingStyle.of(chat.agent.id);
 
@@ -103,6 +120,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       handsFree = p.getBool('handsFree') ?? false;
       wakeMode = p.getBool('wakeMode') ?? false;
       background = p.getBool('bgWake') ?? false;
+      cloudVoice = p.getBool('cloudVoice') ?? false;
+      voice.useGemini = cloudVoice;
       notifyListeners();
       await _onResume();
     } catch (_) {}
@@ -114,6 +133,16 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setBool('handsFree', v);
+    } catch (_) {}
+  }
+
+  Future<void> setCloudVoice(bool v) async {
+    cloudVoice = v;
+    voice.useGemini = v;
+    notifyListeners();
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('cloudVoice', v);
     } catch (_) {}
   }
 
@@ -168,6 +197,20 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   /// App samne aaya: background se jagaya gaya ho to turant sunna shuru.
   Future<void> _onResume() async {
     await _syncBackground();
+    final spoken = await WakeService.takeCommand();
+    if (spoken != null && spoken.trim().isNotEmpty) {
+      await WakeService.consumeWake();
+      if (orb != OrbState.idle) await stop();
+      _cancelled = false;
+      await voice.init();
+      final t = _stripStart(spoken);
+      if (t.isEmpty) {
+        await _greet();
+      } else {
+        await _handleFinal(t);
+      }
+      return;
+    }
     if (await WakeService.consumeWake()) {
       // screen padhte waqt "Vedant" bola: padhna rok kar suno
       if (_screenTask) {
@@ -196,11 +239,67 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         voice.stopAll();
         notifyListeners();
       }
-      if (orb != OrbState.idle && !_screenTask) stop();
+      if (orb != OrbState.idle) {
+        if (background && (_screenTask || _performing)) {
+          // hamare hi kaam se app peeche gaya: baat patti ke saath jaari
+          _goRemote();
+        } else if (!_screenTask && !_remote) {
+          stop();
+        }
+      }
     } else if (s == AppLifecycleState.resumed) {
       _bgPaused = false;
+      if (_remote) {
+        _remote = false;
+        WakeService.done();
+      }
       _onResume();
     }
+  }
+
+  void _goRemote() {
+    if (_remote) return;
+    _remote = true;
+    _bubble = '';
+    WakeService.hold();
+    notifyListeners();
+  }
+
+  /// Doosre app par "Vedant" bolkar diya hukm: VEDANT saamne aaye bina chalao.
+  Future<void> _remoteCommand(String heard) async {
+    _run++;
+    await voice.stopAll();
+    _pending = null;
+    _screenTask = false;
+    _wakeActive = false;
+    _cancelled = false;
+    _remote = true;
+    _bubble = '';
+    orb = OrbState.thinking;
+    // bolna khatam hone tak rukne wali setting yahin lagti hai
+    await voice.init();
+    final t = _stripStart(heard);
+    if (t.isEmpty) {
+      await _greet();
+    } else {
+      await _handleFinal(t);
+    }
+  }
+
+  /// Sirf shuru me bola naam hatao; "friday ko yaad dilana" jaisa din bacha rahe.
+  String _stripStart(String t) {
+    final w = t.trim().split(RegExp(r'\s+'));
+    String clean(String x) =>
+        x.toLowerCase().replaceAll(RegExp(r'[,.!?।]'), '');
+    var i = 0;
+    if (w.isNotEmpty && const {'hey', 'hi', 'ok', 'okay', 'हे', 'ओके'}.contains(clean(w[0]))) {
+      i = 1;
+    }
+    if (i < w.length) {
+      final n = clean(w[i]);
+      if (_wakeWords.contains(n) && n != 'friday') return w.sublist(i + 1).join(' ');
+    }
+    return t.trim();
   }
 
   bool _hasWake(String t) {
@@ -341,16 +440,38 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await _listen();
   }
 
-  Future<void> _listen() async {
-    voice.onStatus = (s) {
-      if ((s == 'done' || s == 'notListening') && orb == OrbState.listening) {
-        Future.delayed(const Duration(milliseconds: 900), () {
-          if (orb == OrbState.listening && !_cancelled) stop();
-        });
+  /// Ek baat suno. Hands-free ya haan/cancel ke waqt chuppi par dobara sunte hain.
+  Future<void> _listen([int misses = 0]) async {
+    if (_remote) {
+      await _listenRemote(misses);
+      return;
+    }
+    final run = _run;
+    final ear = ++_ear;
+    var over = false;
+
+    void missed() {
+      if (over || ear != _ear || run != _run || _cancelled) return;
+      if (orb != OrbState.listening) return;
+      over = true;
+      if ((handsFree || _pending != null) && misses < 2) {
+        _listen(misses + 1);
+      } else {
+        stop();
       }
+    }
+
+    voice.onStatus = (s) {
+      if (s != 'done' && s != 'notListening') return;
+      // pichhli baar ka "done" der se aaye to naya sunna band na ho
+      Future.delayed(const Duration(milliseconds: 900), () {
+        if (!voice.isListening) missed();
+      });
     };
     voice.onError = (_) {
-      if (orb == OrbState.listening) stop();
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (!voice.isListening) missed();
+      });
     };
 
     final ok = await voice.init();
@@ -360,6 +481,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return;
     }
+    if (run != _run) return;
 
     orb = OrbState.listening;
     transcript =
@@ -374,8 +496,35 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
           notifyListeners();
         }
       },
-      onFinal: _handleFinal,
+      onFinal: (t) {
+        if (t.trim().isEmpty) {
+          missed();
+          return;
+        }
+        over = true;
+        _handleFinal(t);
+      },
     );
+  }
+
+  /// Doosre app ke upar sunna (Android service ke zariye).
+  Future<void> _listenRemote(int misses) async {
+    final run = _run;
+    orb = OrbState.listening;
+    transcript = 'Sun raha hoon...';
+    notifyListeners();
+    final t = await WakeService.hear(chat.locale);
+    if (run != _run || _cancelled) return;
+    if (t != null && t.trim().isNotEmpty) {
+      await _handleFinal(_stripStart(t));
+    } else if (!_remote) {
+      // is beech app saamne aa gaya
+      await _listen(misses);
+    } else if ((handsFree || _pending != null) && misses < 1) {
+      await _listenRemote(misses + 1);
+    } else {
+      await stop();
+    }
   }
 
   Future<void> _answerPending(String t) async {
@@ -413,6 +562,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _perform(dynamic cmd) async {
     final run = _run;
     String? problem;
+    _performing = true;
     try {
       await cmd.run();
       problem = SocialService.takeProblem();
@@ -429,6 +579,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (run != _run) return;
     }
     await _carryOn('${cmd.reply}');
+    if (run == _run) _performing = false;
   }
 
   /// Hands-free me ek kaam ke baad agli baat bhi suno.
@@ -441,7 +592,10 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       // doosra app khulne wala ho to use khulne do
       await Future.delayed(const Duration(milliseconds: 1200));
       if (run != _run) return;
-      if (!_bgPaused) {
+      // app peeche ho to sirf tab sunte hain jab background wake chalu ho
+      if (_bgPaused && background) _goRemote();
+      if (!_bgPaused || _remote) {
+        _performing = false;
         orb = OrbState.idle;
         await _listen();
         return;
@@ -494,6 +648,12 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       await _say(r.say);
     }
     if (run != _run) return;
+    if (handsFree) {
+      // _screenTask abhi rehta hai, taaki peeche jaane par baat na tute
+      await _carryOn(action);
+      if (run == _run) _screenTask = false;
+      return;
+    }
     _screenTask = false;
     await stop();
   }
@@ -509,7 +669,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       await _answerPending(t);
       return;
     }
-    if (handsFree && CommandService.isStop(t)) {
+    if ((handsFree || _remote) && CommandService.isStop(t)) {
       await stop();
       return;
     }
@@ -600,6 +760,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     if (_cancelled) return;
 
     if (handsFree) {
+      if (_bgPaused && background) _goRemote();
       await _listen();
     } else {
       await stop();
@@ -609,9 +770,14 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> stop() async {
     _run++;
     _screenTask = false;
+    _performing = false;
     _cancelled = true;
     _pending = null;
     _wakeActive = false;
+    if (_remote) {
+      _remote = false;
+      WakeService.done();
+    }
     await voice.stopAll();
     orb = OrbState.idle;
     transcript = '';
