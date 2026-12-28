@@ -173,7 +173,8 @@ jobs:
                   val name = (pkg + " " + label).lowercase()
                   return listOf(
                       "bank", "paisa", "pay", "bhim", "upi", "wallet", "sbi", "yono", "imobile",
-                      "hdfc", "axis", "kotak", "icici", "mobikwik", "freecharge", "dreamplug"
+                      "hdfc", "axis", "kotak", "icici", "mobikwik", "freecharge", "dreamplug",
+                      "phonepe", "paytm", "zerodha", "groww", "upstox", "angelone"
                   ).any { name.contains(it) }
               }
 
