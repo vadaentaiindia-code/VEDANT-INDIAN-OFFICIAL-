@@ -18,7 +18,7 @@ class ChatState extends ChangeNotifier {
   List<ChatSession> sessions = [];
   List<String> memories = [];
   bool loading = false;
-  bool premium = false;
+  bool get premium => true; // sab features free
   int replyStyle = 0;
   String locale = 'hi_IN';
   Agent agent = kAgents.first;
@@ -37,7 +37,6 @@ class ChatState extends ChangeNotifier {
     try {
       final p = await SharedPreferences.getInstance();
       memories = p.getStringList('mem') ?? [];
-      premium = p.getBool('premium') ?? false;
       replyStyle = p.getInt('replyStyle') ?? 0;
       locale = p.getString('locale') ?? 'hi_IN';
       final aid = p.getString('agent');
@@ -70,7 +69,6 @@ class ChatState extends ChangeNotifier {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setStringList('mem', memories);
-      await p.setBool('premium', premium);
       await p.setInt('replyStyle', replyStyle);
       await p.setString('locale', locale);
       await p.setString('agent', agent.id);
@@ -93,12 +91,6 @@ class ChatState extends ChangeNotifier {
 
   void setAgent(Agent a) {
     agent = a;
-    _save();
-    notifyListeners();
-  }
-
-  void setPremium(bool v) {
-    premium = v;
     _save();
     notifyListeners();
   }

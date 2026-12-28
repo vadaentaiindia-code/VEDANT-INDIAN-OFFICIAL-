@@ -754,6 +754,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (_cancelled) return;
     }
 
+    if (cmd is ContactCmd) {
+      cmd = await cmd.resolve();
+      if (_cancelled) return;
+    }
+
     if (cmd != null) {
       chat.addLocal(t, cmd.reply as String);
       await _runCommand(cmd);
