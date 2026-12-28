@@ -20,6 +20,12 @@ class SpeakingStyle {
       ['Ji', 'Bilkul', 'Theek hai', 'Zaroor'],
       ['जी, बताइए।', 'जी, क्या करूँ?', 'हाँ, मैं सुन रहा हूँ।'],
     ),
+    'meera': SpeakingStyle(
+      true,
+      'sweet, warm and caring young Indian woman, gentle smile in the voice, natural pace',
+      ['Ji', 'Haan ji', 'Bilkul'],
+      ['जी, बताइए।', 'हाँ जी, मैं सुन रही हूँ।', 'बोलिए, मैं हूँ ना।'],
+    ),
     'jarvis': SpeakingStyle(
       false,
       'calm, polished and precise, like a courteous butler with dry wit, unhurried',
