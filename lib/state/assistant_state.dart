@@ -27,7 +27,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _syncVoice();
     VoiceStudio.instance.cfg('jarvis'); // saved awaaz pehle se load ho jaaye
     WakeService.listenCommands(
-        onCommand: _remoteCommand, onCancel: () => stop());
+        onCommand: _remoteCommand,
+        onCancel: () {
+          RoutineService.cancel();
+          return stop();
+        });
     _load();
   }
 
@@ -213,6 +217,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await _syncBackground();
     final spoken = await WakeService.takeCommand();
     if (spoken != null && spoken.trim().isNotEmpty) {
+      RoutineService.cancel();
       await WakeService.consumeWake();
       if (orb != OrbState.idle) await stop();
       _cancelled = false;
@@ -227,6 +232,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (await WakeService.consumeWake()) {
+      RoutineService.cancel();
       // screen padhte waqt "Vedant" bola: padhna rok kar suno
       if (_screenTask) {
         _screenTask = false;
@@ -455,6 +461,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> toggleMic() async {
+    RoutineService.cancel();
     if (orb != OrbState.idle) {
       await stop();
       return;
@@ -809,6 +816,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> stop() async {
+    // app samne ho to ye user ka Stop hai; app peeche jaane wala stop steps nahi rokta
+    if (!_bgPaused) RoutineService.cancel();
     _run++;
     _screenTask = false;
     _performing = false;
