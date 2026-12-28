@@ -621,7 +621,15 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     final run = _run;
     final l = done.toLowerCase();
     // gaana/video bajte waqt mic khula rakha to wahi sunai dega
-    final playing = l.contains('gaana') || l.contains('video');
+    var playing = l.contains('chala raha') ||
+        l.contains('laga raha') ||
+        l.contains('dhundh raha');
+    // rokne ke hukm ke baad sunte raho; baaki me phone se poochho
+    if (!playing && handsFree && !l.contains('rok raha')) {
+      await Future.delayed(const Duration(milliseconds: 1500));
+      playing = await QuickCommands.isPlaying();
+      if (run != _run) return;
+    }
     if (handsFree && !playing) {
       // doosra app khulne wala ho to use khulne do
       await Future.delayed(const Duration(milliseconds: 1200));
