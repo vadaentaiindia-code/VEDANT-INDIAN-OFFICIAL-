@@ -37,6 +37,13 @@ class VoiceService {
 
   bool get isListening => _stt.isListening;
 
+  /// Sirf bolne ki taiyari, mic ko chhue bina (app ke bahar ke liye).
+  Future<void> prepare() async {
+    try {
+      await _tts.awaitSpeakCompletion(true);
+    } catch (_) {}
+  }
+
   Future<bool> init() async {
     if (_ready) return true;
     try {
@@ -125,7 +132,8 @@ class VoiceService {
       await _stt.listen(
         localeId: _pick(locale),
         listenFor: Duration(seconds: continuous ? 120 : 30),
-        pauseFor: Duration(seconds: continuous ? 10 : 2),
+        // bolna shuru karne ke liye poora waqt; bolne lagein to chhota ruko
+        pauseFor: Duration(seconds: continuous ? 10 : 6),
         listenOptions: SpeechListenOptions(
           partialResults: true,
           cancelOnError: false,
@@ -139,6 +147,7 @@ class VoiceService {
             _fired = true;
             onFinal(t);
           } else {
+            if (!continuous && t.isNotEmpty) _shortPause();
             onPartial(t);
           }
         },
@@ -146,6 +155,13 @@ class VoiceService {
     } catch (_) {
       onError?.call('listen_failed');
     }
+  }
+
+  /// Shabd aane lage: ab 2 second chup rehne par hi mic band ho.
+  void _shortPause() {
+    try {
+      if (_stt.isListening) _stt.changePauseFor(const Duration(seconds: 2));
+    } catch (_) {}
   }
 
   String _prep(String t) {
