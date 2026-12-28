@@ -8,6 +8,7 @@ import 'quick_commands.dart';
 import 'reminder_service.dart';
 import 'social_service.dart';
 import 'weather_service.dart';
+import 'routine_service.dart';
 
 /// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
 class ScreenCmd extends ClockCmd {
@@ -524,8 +525,10 @@ class AgentService {
   }
 
   static Future<void> _runAll(List<_Step> steps) async {
+    final started = RoutineService.mark;
     for (var n = 0; n < steps.length; n++) {
       if (n > 0) await Future.delayed(const Duration(milliseconds: 1200));
+      if (RoutineService.cancelled(started)) return;
       try {
         await steps[n].cmd.run();
       } catch (_) {}
