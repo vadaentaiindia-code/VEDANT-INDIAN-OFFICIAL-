@@ -8,6 +8,12 @@ import 'social_service.dart';
 class RoutineService {
   static String? _problem;
 
+  // Stop, mic ya bubble dabane par baaki steps ruk jaate hain
+  static int _stops = 0;
+  static int get mark => _stops;
+  static void cancel() => _stops++;
+  static bool cancelled(int mark) => mark != _stops;
+
   static String? takeProblem() {
     final p = _problem;
     _problem = null;
@@ -75,8 +81,10 @@ class RoutineService {
     return ClockCmd(
         'Ye karunga: ${labels.join(', phir ')}. Haan ya cancel bolo.',
         () async {
+      final started = mark;
       for (var i = 0; i < steps.length; i++) {
         if (i > 0) await Future.delayed(const Duration(milliseconds: 1500));
+        if (cancelled(started)) return;
         final wrong = await steps[i]();
         if (wrong.isNotEmpty) {
           _problem = 'Step ${i + 1} par ruk gaya. $wrong';
