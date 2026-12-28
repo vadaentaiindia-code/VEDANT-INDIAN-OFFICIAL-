@@ -490,6 +490,10 @@ jobs:
                               "wakeStopped" -> result.success(
                                   getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
                               )
+                              "notifications" -> {
+                                  val reader = VedantNotificationService.instance
+                                  result.success(reader?.read() ?: mapOf("status" to "off"))
+                              }
                               "screen" -> {
                                   val service = VedantAccessibilityService.instance
                                   val action = call.argument<String>("action") ?: ""
@@ -641,6 +645,87 @@ jobs:
                   <meta-data
                       android:name="android.accessibilityservice"
                       android:resource="@xml/vedant_accessibility_config"/>
+              </service>
+          </application>'''
+          s = s.replace('</application>', svc, 1)
+          open(p, 'w').write(s)
+          EOF
+
+      - name: Notification reader banao
+        run: |
+          MA=$(find android/app/src/main -name MainActivity.kt | head -1)
+          F="$(dirname "$MA")/VedantNotificationService.kt"
+          grep -m1 '^package ' "$MA" > "$F"
+          cat >> "$F" <<'EOF'
+
+          import android.app.Notification
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+
+          class VedantNotificationService : NotificationListenerService() {
+              companion object {
+                  var instance: VedantNotificationService? = null
+              }
+
+              override fun onListenerConnected() {
+                  instance = this
+              }
+
+              override fun onListenerDisconnected() {
+                  instance = null
+              }
+
+              // OTP aur paise wali baatein bolkar nahi sunani
+              private val secret = Regex(
+                  "otp|one.?time|password|verification|\\bcode\\b|\\bpin\\b|a/c|debited|credited|\\b\\d{6}\\b|ओटीपी",
+                  RegexOption.IGNORE_CASE
+              )
+              private val money = listOf(
+                  "bank", "paisa", "pay", "bhim", "upi", "wallet", "sbi", "yono", "hdfc", "axis",
+                  "kotak", "icici", "phonepe", "zerodha", "groww", "upstox"
+              )
+
+              fun read(): Map<String, String> {
+                  val items = (activeNotifications ?: emptyArray())
+                      .filter {
+                          !it.isOngoing && it.packageName != packageName &&
+                              it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+                      }
+                      .sortedByDescending { it.postTime }
+                      .mapNotNull { line(it) }
+                      .take(6)
+                  return mapOf("status" to "ok", "text" to items.joinToString(". "))
+              }
+
+              private fun line(item: StatusBarNotification): String? {
+                  val app = try {
+                      val info = packageManager.getApplicationInfo(item.packageName, 0)
+                      packageManager.getApplicationLabel(info).toString()
+                  } catch (e: Exception) {
+                      ""
+                  }
+                  val name = (item.packageName + " " + app).lowercase()
+                  if (money.any { name.contains(it) }) return null
+                  val extras = item.notification.extras
+                  val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                  val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+                  val body = "$title: $text"
+                  if ((title.isEmpty() && text.isEmpty()) || secret.containsMatchIn(body)) return null
+                  return "$app, $body".take(200)
+              }
+          }
+          EOF
+
+          python3 - <<'EOF'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          svc = '''<service
+                  android:name=".VedantNotificationService"
+                  android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+                  android:exported="false">
+                  <intent-filter>
+                      <action android:name="android.service.notification.NotificationListenerService"/>
+                  </intent-filter>
               </service>
           </application>'''
           s = s.replace('</application>', svc, 1)
