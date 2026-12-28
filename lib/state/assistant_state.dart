@@ -291,7 +291,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _bubble = '';
     orb = OrbState.thinking;
     // bolna khatam hone tak rukne wali setting yahin lagti hai
-    await voice.init();
+    await voice.prepare();
     _callMeera(heard);
     final t = _stripStart(heard);
     if (t.isEmpty) {
