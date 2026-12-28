@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/agents.dart';
 import '../models/voice_profiles.dart';
 import '../services/agent_service.dart';
 import '../services/clock_service.dart';
@@ -29,7 +30,18 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _load();
   }
 
+  // "Meera" akela wake word nahi: "mera" se aur contact ke naam se takrata hai
+  static const _meeraCalls = [
+    'hey meera', 'hey mira', 'ok meera', 'okay meera', 'हे मीरा', 'ओके मीरा',
+    'ए मीरा', 'hello meera', 'हेलो मीरा',
+  ];
+  static final _meeraStart = RegExp(
+      r'^\s*(?:(?:hey|hello|ok|okay|हे|हेलो|ओके|ए)\s+(?:meera|mira|मीरा)'
+      r'(?![a-z\u0900-\u097F])[\s,.!?।]*)+',
+      caseSensitive: false);
+
   static const _wakeWords = [
+    ..._meeraCalls,
     'jarvis', 'jarvas', 'jarvish', 'friday', 'vedant', 'vedanta', 'vedaant',
     'जार्विस', 'जारविस', 'जर्विस', 'फ्राइडे', 'फ्राईडे', 'फ्रायडे',
     'वेदांत', 'वेदान्त', 'वेदांता',
@@ -39,6 +51,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   static const Map<String, String> _agentVoices = {
     'vedant': 'Orus',
+    'meera': 'Aoede',
     'jarvis': 'Charon',
     'friday': 'Zephyr',
     'vision': 'Sadaltager',
@@ -203,6 +216,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (orb != OrbState.idle) await stop();
       _cancelled = false;
       await voice.init();
+      _callMeera(spoken);
       final t = _stripStart(spoken);
       if (t.isEmpty) {
         await _greet();
@@ -278,6 +292,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     orb = OrbState.thinking;
     // bolna khatam hone tak rukne wali setting yahin lagti hai
     await voice.init();
+    _callMeera(heard);
     final t = _stripStart(heard);
     if (t.isEmpty) {
       await _greet();
@@ -288,6 +303,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Sirf shuru me bola naam hatao; "friday ko yaad dilana" jaisa din bacha rahe.
   String _stripStart(String t) {
+    final call = _meeraStart.firstMatch(t);
+    if (call != null) return t.substring(call.end).trim();
     final w = t.trim().split(RegExp(r'\s+'));
     String clean(String x) =>
         x.toLowerCase().replaceAll(RegExp(r'[,.!?।]'), '');
@@ -300,6 +317,14 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (_wakeWords.contains(n) && n != 'friday') return w.sublist(i + 1).join(' ');
     }
     return t.trim();
+  }
+
+  /// "Hey Meera" bolne par Meera saamne aati hai.
+  void _callMeera(String t) {
+    final l = t.toLowerCase();
+    if (chat.agent.id != 'meera' && _meeraCalls.any(l.contains)) {
+      chat.setAgent(agentById('meera'));
+    }
   }
 
   bool _hasWake(String t) {
@@ -402,6 +427,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _wakeFinal(String t) async {
     if (orb == OrbState.idle && !_hasWake(t)) return;
+    _callMeera(t);
     final rest = _strip(t);
     _wakeActive = false;
     if (orb == OrbState.idle) {
