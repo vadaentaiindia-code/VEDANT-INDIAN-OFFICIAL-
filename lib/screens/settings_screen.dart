@@ -107,6 +107,9 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (ok != true) return;
+    // abhi khuli chat bhi hatao, sirf purani nahi
+    chat.messages.clear();
+    chat.newChat();
     chat.sessions.toList().forEach(chat.deleteSession);
     messenger.showSnackBar(
         const SnackBar(content: Text('History saaf ho gayi')));
