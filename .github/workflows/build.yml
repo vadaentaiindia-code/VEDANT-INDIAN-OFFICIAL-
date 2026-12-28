@@ -134,9 +134,94 @@ jobs:
 
               override fun onServiceConnected() {
                   instance = this
+                  if (getSharedPreferences("vedant_orb", 0).getBoolean("on", false)) showOrb()
+              }
+
+              private var orbView: android.view.View? = null
+
+              fun orb(on: Boolean): Boolean {
+                  getSharedPreferences("vedant_orb", 0).edit().putBoolean("on", on).apply()
+                  hideOrb()
+                  return !on || showOrb()
+              }
+
+              private fun hideOrb() {
+                  val view = orbView ?: return
+                  orbView = null
+                  (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).removeView(view)
+              }
+
+              // Har app ke upar tairta button: tap = suno, der tak dabao = hatao
+              private fun showOrb(): Boolean {
+                  val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+                  val size = (52 * resources.displayMetrics.density).toInt()
+                  val params = android.view.WindowManager.LayoutParams(
+                      size, size,
+                      android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      android.graphics.PixelFormat.TRANSLUCENT
+                  )
+                  params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                  params.y = resources.displayMetrics.heightPixels / 3
+                  val view = android.widget.TextView(this)
+                  view.text = "V"
+                  view.textSize = 22f
+                  view.gravity = android.view.Gravity.CENTER
+                  view.setTextColor(android.graphics.Color.WHITE)
+                  val shape = android.graphics.drawable.GradientDrawable()
+                  shape.shape = android.graphics.drawable.GradientDrawable.OVAL
+                  shape.setColor(0xCC0A84FF.toInt())
+                  view.background = shape
+                  var startX = 0
+                  var startY = 0
+                  var downX = 0f
+                  var downY = 0f
+                  var moved = false
+                  view.setOnTouchListener { _, e ->
+                      when (e.action) {
+                          android.view.MotionEvent.ACTION_DOWN -> {
+                              startX = params.x
+                              startY = params.y
+                              downX = e.rawX
+                              downY = e.rawY
+                              moved = false
+                          }
+                          android.view.MotionEvent.ACTION_MOVE -> {
+                              val dx = (e.rawX - downX).toInt()
+                              val dy = (e.rawY - downY).toInt()
+                              if (Math.abs(dx) + Math.abs(dy) > size / 4) moved = true
+                              if (moved) {
+                                  params.x = startX + dx
+                                  params.y = startY + dy
+                                  wm.updateViewLayout(view, params)
+                              }
+                          }
+                          android.view.MotionEvent.ACTION_UP -> if (!moved) {
+                              if (e.eventTime - e.downTime > 600) orb(false) else listen()
+                          }
+                      }
+                      true
+                  }
+                  return try {
+                      wm.addView(view, params)
+                      orbView = view
+                      true
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
+              private fun listen() {
+                  VedantWakeService.wakeAt = android.os.SystemClock.elapsedRealtime()
+                  try {
+                      startActivity(Intent(this, VedantWakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (e: Exception) {
+                      VedantWakeService.wakeAt = 0L
+                  }
               }
 
               override fun onUnbind(intent: Intent?): Boolean {
+                  hideOrb()
                   instance = null
                   return super.onUnbind(intent)
               }
@@ -499,6 +584,8 @@ jobs:
                                   val action = call.argument<String>("action") ?: ""
                                   if (service == null) {
                                       result.success(mapOf("status" to "off"))
+                                  } else if (action.startsWith("orb_")) {
+                                      result.success(service.status(service.orb(action == "orb_on")))
                                   } else if (action == "home") {
                                       result.success(service.status(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)))
                                   } else {
