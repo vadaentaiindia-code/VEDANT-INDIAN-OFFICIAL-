@@ -58,7 +58,7 @@ class HomeScreen extends StatelessWidget {
                               weight: FontWeight.w700,
                               spacing: 19 * 0.12)),
                       Text(
-                        '${a.name.toUpperCase()} · ${chat.premium ? 'PREMIUM' : 'FREE'}',
+                        a.name.toUpperCase(),
                         style: inter(
                             size: 11,
                             color: AppColors.textSecondary,

@@ -356,12 +356,6 @@ class SettingsScreen extends StatelessWidget {
               _sec('LOOK'),
               _navTile(context, Icons.palette_outlined, 'Theme',
                   'Background ka style chuno', const ThemePickerScreen(), a.c1),
-              _sec('PREMIUM'),
-              _switch(Icons.workspace_premium_rounded, 'Premium (test mode)',
-                  'Sab agents aur tools unlock', chat.premium, (v) {
-                chat.setPremium(v);
-                if (!v && chat.agent.premium) chat.setAgent(kAgents.first);
-              }, AppColors.gold),
               _sec('DATA'),
               _pad(GlassCard(
                 radius: AppRadius.cardSm,
