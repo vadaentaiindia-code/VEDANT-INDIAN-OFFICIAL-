@@ -38,7 +38,6 @@ void showUpgradeSheet(BuildContext context) {
               ),
               child: TextButton(
                 onPressed: () {
-                  chat.setPremium(true);
                   Navigator.pop(sheetCtx);
                 },
                 child: const Padding(
