@@ -718,6 +718,7 @@ jobs:
 
               // baat-cheet chal rahi ho to wake word nahi sunte (apni hi awaaz se na jage)
               private var busy = false
+              private var calledMeera = false
               private var ear: SpeechRecognizer? = null
               private var heard: ((String?, Boolean) -> Unit)? = null
               private var bubble: TextView? = null
@@ -758,7 +759,7 @@ jobs:
                   val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
                   val notification = builder
                       .setContentTitle("VEDANT AI sun raha hai")
-                      .setContentText("\"Vedant\" bolkar jagaiye")
+                      .setContentText("\"Vedant\" ya \"Hey Meera\" bolkar jagaiye")
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setOngoing(true)
                       .addAction(Notification.Action.Builder(0, "Band karo", stop).build())
@@ -822,7 +823,10 @@ jobs:
                   } catch (e: Exception) {
                       ""
                   }
-                  if (words.any { text.contains(it) }) wake()
+                  if (words.any { text.contains(it) }) {
+                      calledMeera = text.contains("मीरा")
+                      wake()
+                  }
               }
 
               // "Vedant" suna: app saamne laaye bina, isi screen par hukm suno
@@ -854,11 +858,13 @@ jobs:
                       return
                   }
                   show(text)
+                  // Meera ko bulaya tha to app ko bhi pata chale
+                  val said = if (calledMeera) "hey meera $text" else text
                   val app = dart
                   if (app != null) {
-                      app.invokeMethod("command", text)
+                      app.invokeMethod("command", said)
                   } else {
-                      pending = text
+                      pending = said
                       pendingAt = SystemClock.elapsedRealtime()
                       endSession()
                       openApp()
@@ -1323,7 +1329,7 @@ jobs:
           voskenv/bin/python - <<'EOF'
           from vosk import Model
           m = Model('vosk-model-small-hi-0.22')
-          ok = [p for p in ['वेदांत', 'वेदान्त', 'वेदांता', 'वेद अंत']
+          ok = [p for p in ['वेदांत', 'वेदान्त', 'वेदांता', 'वेद अंत', 'हे मीरा', 'हेलो मीरा', 'ओके मीरा']
                 if all(m.vosk_model_find_word(w) >= 0 for w in p.split())]
           print('Wake words:', ok)
           assert ok, 'wake word model me nahi mila'
