@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/agents.dart';
 import '../services/api_key.dart';
+import '../services/screen_service.dart';
 import '../state/assistant_state.dart';
 import '../state/chat_state.dart';
 import '../theme.dart';
@@ -17,6 +18,21 @@ class SettingsScreen extends StatelessWidget {
 
   Widget _pad(Widget c) =>
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: c);
+
+  Widget _bubble(BuildContext context, String title, String action) =>
+      _pad(GlassCard(
+        radius: AppRadius.cardSm,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        onTap: () async {
+          final messenger = ScaffoldMessenger.of(context);
+          final r = await ScreenService.run(action);
+          messenger.showSnackBar(SnackBar(content: Text(r.shown)));
+        },
+        child: ListTile(
+          leading: const Icon(Icons.bubble_chart_rounded),
+          title: Text(title, style: sora(size: 14.5, weight: FontWeight.w600)),
+        ),
+      ));
 
   Widget _sec(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(22, 26, 22, 12),
@@ -353,6 +369,10 @@ class SettingsScreen extends StatelessWidget {
               _seg(const ['Hindi / Hinglish', 'English'],
                   chat.locale == 'hi_IN' ? 0 : 1, a.skin,
                   (i) => chat.setLocale(i == 0 ? 'hi_IN' : 'en_IN')),
+              _sec('FLOATING BUBBLE'),
+              _bubble(context, 'Bubble chalu karo', 'orb_on'),
+              const SizedBox(height: 8),
+              _bubble(context, 'Bubble band karo', 'orb_off'),
               _sec('LOOK'),
               _navTile(context, Icons.palette_outlined, 'Theme',
                   'Background ka style chuno', const ThemePickerScreen(), a.c1),
