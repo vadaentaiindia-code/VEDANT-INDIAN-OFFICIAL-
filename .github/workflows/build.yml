@@ -681,6 +681,7 @@ jobs:
           import android.view.Gravity
           import android.view.WindowManager
           import android.widget.TextView
+          import android.widget.Toast
           import io.flutter.plugin.common.MethodChannel
           import org.json.JSONArray
           import org.json.JSONObject
@@ -719,6 +720,8 @@ jobs:
               // baat-cheet chal rahi ho to wake word nahi sunte (apni hi awaaz se na jage)
               private var busy = false
               private var calledMeera = false
+              private var askedAgain = false
+              private var lastError = 0
               private var ear: SpeechRecognizer? = null
               private var heard: ((String?, Boolean) -> Unit)? = null
               private var bubble: TextView? = null
@@ -839,6 +842,11 @@ jobs:
                       return
                   }
                   hold()
+                  askedAgain = false
+                  askCommand()
+              }
+
+              private fun askCommand() {
                   show("Boliye...")
                   beep()
                   handler.postDelayed({
@@ -849,26 +857,77 @@ jobs:
               private fun wakeHeard(text: String?, broken: Boolean) {
                   if (broken) {
                       // is phone par peeche se sunna na chale to purana tareeka
+                      tell("Peeche se mic nahi chala (code $lastError). App khol raha hoon.")
                       endSession()
                       openApp()
                       return
                   }
                   if (text == null || text.isBlank()) {
-                      endSession()
+                      // jaldi chup ho gaye to ek baar aur suno
+                      if (appVisible) {
+                          endSession()
+                      } else if (!askedAgain) {
+                          askedAgain = true
+                          askCommand()
+                      } else {
+                          // do baar kuch nahi mila: app khol kar wahan suno
+                          tell("Aawaaz nahi mili (code $lastError). App khol raha hoon.")
+                          endSession()
+                          openApp()
+                      }
                       return
                   }
                   show(text)
                   // Meera ko bulaya tha to app ko bhi pata chale
                   val said = if (calledMeera) "hey meera $text" else text
+                  deliver(said)
+              }
+
+              // app ko hukm do; wo na sune (band ho chuka ho) to app kholo
+              private fun deliver(said: String) {
                   val app = dart
-                  if (app != null) {
-                      app.invokeMethod("command", said)
-                  } else {
-                      pending = said
-                      pendingAt = SystemClock.elapsedRealtime()
-                      endSession()
-                      openApp()
+                  if (app == null) {
+                      openWith(said)
+                      return
                   }
+                  var waiting = true
+                  val late = Runnable {
+                      if (waiting) {
+                          waiting = false
+                          openWith(said)
+                      }
+                  }
+                  handler.postDelayed(late, 4000L)
+                  fun settle(ok: Boolean) {
+                      if (!waiting) return
+                      waiting = false
+                      handler.removeCallbacks(late)
+                      if (!ok) openWith(said)
+                  }
+                  app.invokeMethod("command", said, object : MethodChannel.Result {
+                      override fun success(result: Any?) {
+                          settle(true)
+                      }
+
+                      override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                          settle(false)
+                      }
+
+                      override fun notImplemented() {
+                          settle(false)
+                      }
+                  })
+              }
+
+              private fun openWith(said: String) {
+                  pending = said
+                  pendingAt = SystemClock.elapsedRealtime()
+                  endSession()
+                  openApp()
+              }
+
+              private fun tell(message: String) {
+                  Toast.makeText(this, message, Toast.LENGTH_LONG).show()
               }
 
               private fun openApp() {
@@ -909,6 +968,7 @@ jobs:
 
               private fun startEar(mayRetry: Boolean) {
                   if (heard == null || ear != null) return
+                  lastError = 0
                   try {
                       val r = SpeechRecognizer.createSpeechRecognizer(this)
                       ear = r
@@ -926,6 +986,7 @@ jobs:
 
                           override fun onError(error: Int) {
                               if (ear !== r) return
+                              lastError = error
                               if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && mayRetry) {
                                   r.destroy()
                                   ear = null
