@@ -3,6 +3,7 @@ import 'package:torch_light/torch_light.dart';
 import 'package:volume_controller/volume_controller.dart';
 import 'clock_service.dart';
 import 'reminder_service.dart';
+import 'weather_service.dart';
 
 /// Phone ki jaankari aur "good morning / good night" routine. Internet nahi chahiye.
 class InfoService {
@@ -167,6 +168,8 @@ class InfoService {
           return 'Storage me ${gb(free)} GB khaali hai, kul ${gb(total)} GB me se.';
         case 'reminders':
           return await ReminderService.summary();
+        case 'location':
+          return await WeatherService.where();
       }
     } catch (_) {}
     return 'Ye jaankari abhi nahi mil payi.';
@@ -190,6 +193,8 @@ class InfoService {
       await read('battery'),
       await read('reminders'),
     ];
+    final sky = await WeatherService.brief();
+    if (sky.isNotEmpty) parts.add(sky);
     final alarm = await _nextAlarm();
     if (alarm != null) {
       parts.add('Agla alarm ${ReminderService.when(alarm)} par hai.');
@@ -213,9 +218,17 @@ class InfoService {
   /// Seedha jawab wale vakya; baaki ke liye null.
   static Future<ClockCmd?> command(String text,
       {List<String> memories = const []}) async {
+    Future<void> nothing() async {}
+    final sky = WeatherService.match(text);
+    if (sky != null) {
+      return ClockCmd(
+          sky == 'where'
+              ? await WeatherService.where()
+              : await WeatherService.report(tomorrow: sky == 'tomorrow'),
+          nothing);
+    }
     final what = match(text);
     if (what == null) return null;
-    Future<void> nothing() async {}
 
     if (what == 'morning' || what == 'briefing') {
       return ClockCmd(await briefing(what == 'morning', memories), nothing);
