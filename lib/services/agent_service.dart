@@ -44,7 +44,7 @@ class AgentService {
         'Current local time is $hh:$mm (24-hour), date ${n.year}-${n.month}-${n.day}, ${week[n.weekday - 1]}. '
         'The user speaks casually and in many different ways, and speech recognition makes spelling mistakes; work out what they mean. '
         'Follow-ups such as "aur tez", "isko band karo" or "phir se" refer to the previous request. '
-        'For weather call weather; if no city is known, ask for it. For news, prices and scores call web_search instead of guessing. '
+        'For weather or temperature call weather (give city in English, leave it empty for here). For where the user is, call phone_info with location. For news, prices and scores call web_search instead of guessing. '
         'For "remind me" requests use set_reminder; if the date or time is missing, ask for it. '
         'For battery, time, date, storage or saved reminders use phone_info. '
         'When the user asks you to remember a fact about them use save_memory, to forget one use delete_memory. '
@@ -116,7 +116,10 @@ class AgentService {
         }),
         _tool('phone_info', 'Read information from this phone.', {
           'what': _enum(
-              ['battery', 'time', 'date', 'storage', 'reminders', 'briefing'])
+              [
+            'battery', 'time', 'date', 'storage', 'reminders', 'briefing',
+            'location'
+          ])
         }),
         _tool('set_timer', 'Start a countdown timer.',
             {'seconds': _int('Total seconds')}),
@@ -140,8 +143,14 @@ class AgentService {
             'tap_button',
             'Tap a button or item on the current screen. Only when the user asks to tap, press or click it.',
             {'label': _str('Text written on the button')}),
-        _tool('weather', 'Current weather and today\'s forecast for a city.',
-            {'city': _str('City name in English')}),
+        _tool(
+            'weather',
+            'Current weather and forecast.',
+            {
+              'city': _str('City name in English, empty for where the phone is'),
+              'day': _enum(['today', 'tomorrow']),
+            },
+            const []),
         _tool('web_search', 'Show Google search results for a question or topic.',
             {'query': _str('Search words')}),
         _tool('open_settings', 'Open a phone settings page.',
@@ -288,7 +297,8 @@ class AgentService {
               found);
           break;
         case 'weather':
-          answers.add(await WeatherService.read(s('city')));
+          answers.add(await WeatherService.report(
+              city: s('city'), tomorrow: s('day') == 'tomorrow'));
           break;
         case 'set_alarm':
           final h = i('hour'), m = i('minute') ?? 0;
