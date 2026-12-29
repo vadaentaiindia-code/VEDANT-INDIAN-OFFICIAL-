@@ -166,6 +166,10 @@ class ScreenService {
                 ? 'Notifications suna raha hoon.'
                 : 'Screen padhkar suna raha hoon.',
             content: text);
+      case 'locked':
+        return tell('Pehle phone unlock kijiye, phir notification sunaunga.');
+      case 'wait':
+        return tell('Ek second, dobara boliye.');
       case 'off':
         if (action == 'notifications') {
           try {
