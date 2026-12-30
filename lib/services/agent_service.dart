@@ -51,6 +51,10 @@ class AgentService {
         'When the user asks for a phone action, call the tools, one call per action, in the order asked. '
         'Never say that you did something unless you call the tool for it. '
         'Call or message only when the user clearly asks. If a name or message is missing, ask for it. '
+        'People say the same thing in many ways, for example "thoda neeche dikhao" means scroll down, '
+        '"andhera hai" means torch on, "koi message aaya kya" means read notifications. '
+        'If a tool fits, use it; never reply that a service is not available when a tool can do it. '
+        'If you are unsure which action is meant, ask one short question instead of guessing. '
         'For questions and chat, just answer without tools.';
   }
 
@@ -135,9 +139,14 @@ class AgentService {
             const []),
         _tool(
             'screen_action',
-            'Work on the app that is on screen: read it aloud, scroll, go back or go to the home screen.',
+            'Work on the phone screen: read it aloud (read), scroll (down, up), go back, go home, '
+                'read the latest notifications or messages that arrived (notifications), '
+                'or show or hide the floating V bubble (orb_on, orb_off).',
             {
-              'action': _enum(['read', 'down', 'up', 'back', 'home'])
+              'action': _enum([
+                'read', 'down', 'up', 'back', 'home', 'notifications',
+                'orb_on', 'orb_off',
+              ])
             }),
         _tool(
             'tap_button',
@@ -483,7 +492,10 @@ class AgentService {
           break;
         case 'screen_action':
           final action = s('action');
-          if (const ['read', 'down', 'up', 'back', 'home'].contains(action)) {
+          if (const [
+            'read', 'down', 'up', 'back', 'home', 'notifications',
+            'orb_on', 'orb_off',
+          ].contains(action)) {
             screenCall ??= {'action': action, 'label': ''};
             screenName ??= 'screen';
           }
