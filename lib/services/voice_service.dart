@@ -30,6 +30,9 @@ class VoiceService {
 
   /// Kis andaaz me bole; bola nahi jaata.
   String style = '';
+
+  /// Chune hue agent ke hisaab se aurat ya aadmi ki phone wali awaaz.
+  bool female = false;
   String lastTtsError = '';
   void Function(String)? onStatus;
   void Function(String)? onError;
@@ -402,12 +405,35 @@ class VoiceService {
         await _tts.setVoice({'name': voiceName, 'locale': lang});
       } else {
         final hasDeva = RegExp(r'[\u0900-\u097F]').hasMatch(text);
-        await _tts.setLanguage(hasDeva ? 'hi-IN' : locale.replaceAll('_', '-'));
+        final lang = hasDeva ? 'hi-IN' : locale.replaceAll('_', '-');
+        await _tts.setLanguage(lang);
+        final v = await _personaVoice(lang);
+        if (v != null) await _tts.setVoice(v);
       }
       await _tts.setSpeechRate(rate);
       await _tts.setPitch(pitch);
       await _tts.speak(text);
     } catch (_) {}
+  }
+
+  /// Google TTS ki awaazon ke code se aadmi/aurat ki awaaz dhundhta hai.
+  /// Phone me na mile to null (phone ki apni awaaz chalegi).
+  Future<Map<String, String>?> _personaVoice(String lang) async {
+    final hindi = lang.startsWith('hi');
+    if (!hindi && lang != 'en-IN') return null;
+    if (voices.isEmpty) await loadVoices();
+    final codes = hindi
+        ? (female ? ['hia', 'hic'] : ['hid', 'hie'])
+        : (female ? ['ena', 'enc'] : ['end', 'ene']);
+    final prefix = hindi ? 'hi-in-x-' : 'en-in-x-';
+    for (final kind in ['local', 'network']) {
+      for (final c in codes) {
+        for (final v in voices) {
+          if (v['name']?.toLowerCase() == '$prefix$c-$kind') return v;
+        }
+      }
+    }
+    return null;
   }
 
   Future<void> _stopSpeaking() async {
