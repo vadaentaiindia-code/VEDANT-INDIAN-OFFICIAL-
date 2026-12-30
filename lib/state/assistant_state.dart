@@ -4,9 +4,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/voice_profiles.dart';
 import '../services/agent_service.dart';
+import '../services/api_key.dart';
 import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/info_service.dart';
+import '../services/live_service.dart';
 import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
 import '../services/screen_service.dart';
@@ -83,6 +85,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   bool _performing = false; // apne hi hukm se doosra app khul sakta hai
   int _ear = 0;
   String _bubble = '';
+  LiveService? _live; // Gemini Live baatcheet chalu ho to
 
   /// App ke bahar baat ho to jo yahan dikhta hai wahi patti me bhi.
   @override
@@ -255,6 +258,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused) {
       _bgPaused = true;
+      if (_live != null) stop();
       if (_wakeActive) {
         _wakeActive = false;
         voice.stopAll();
@@ -288,6 +292,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Doosre app par "Vedant" bolkar diya hukm: VEDANT saamne aaye bina chalao.
   Future<void> _remoteCommand(String heard) async {
+    if (_live != null) await stop();
     _run++;
     await voice.stopAll();
     _pending = null;
@@ -394,7 +399,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         Future.delayed(const Duration(milliseconds: 250), _startWake);
       } else if (orb == OrbState.listening) {
         Future.delayed(const Duration(milliseconds: 900), () {
-          if (orb == OrbState.listening && !_cancelled) stop();
+          if (orb == OrbState.listening && !_cancelled && _live == null) stop();
         });
       }
     };
@@ -700,6 +705,186 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await stop();
   }
 
+  static final _liveStart = RegExp(
+      r'(live|लाइव)\s*(ba+t|mode|chat|conversation|बात|मोड|चैट)|(ba+t|बात)\s*(live|लाइव)',
+      caseSensitive: false);
+  static final _liveStop = RegExp(
+      r'(live|लाइव)\s*(ba+t|mode|chat|बात|मोड|चैट)?\s*(ko|को)?\s*(band|बंद|stop|स्टॉप|khatam|खत्म|close|off|ऑफ)',
+      caseSensitive: false);
+
+  static bool _wantsLive(String t) =>
+      _liveStart.hasMatch(t) &&
+      t.split(RegExp(r'\s+')).length <= 7 &&
+      !_liveStop.hasMatch(t) &&
+      !RegExp(r'youtube|यूट्यूब|match|score|news|tv|मैच|स्कोर|न्यूज़',
+              caseSensitive: false)
+          .hasMatch(t);
+
+  // inme "haan ya cancel" ya doosre app ki screen chahiye
+  static const _notInLive = {
+    'call_contact', 'whatsapp_message', 'screen_action', 'tap_button',
+    'cancel_reminder', 'delete_memory',
+  };
+  static const _sayNotInLive =
+      'Ye kaam Live me nahi hota. User se kaho pehle "live band karo" bole, '
+      'phir mic dabakar ye kaam bataye.';
+
+  String _livePrompt() {
+    final mem = chat.memories.isEmpty
+        ? ''
+        : '\nKnown facts about the user: ${chat.memories.join('; ')}.';
+    return '${chat.agent.prompt}\n'
+        'This is a live voice conversation. Speak short, natural sentences in the '
+        'language of the user (Hindi or Hinglish by default). Never use markdown or lists. '
+        'For phone calls, WhatsApp messages, or reading or tapping the screen, ask the user to say "live band karo" first.\n'
+        '${_style.promptRules}$mem\n${AgentService.rules()}';
+  }
+
+  Future<void> _sayAndStop(String text) async {
+    final run = _run;
+    orb = OrbState.speaking;
+    transcript = text;
+    notifyListeners();
+    await _say(text);
+    if (run == _run) await stop();
+  }
+
+  Future<void> _startLive(String heard) async {
+    String? no;
+    if (_remote || _bgPaused) {
+      no = 'Live ke liye VEDANT app kholkar boliye.';
+    } else if (ApiKey.value.isEmpty) {
+      no = 'API key set nahi hai. Settings me Gemini API key daalo.';
+    }
+    if (no != null) {
+      chat.addLocal(heard, no);
+      await _sayAndStop(no);
+      return;
+    }
+
+    final run = _run;
+    final live = LiveService();
+    _live = live;
+    // live ke dauran apna mic-sunna poori tarah band
+    _ear++;
+    _wakeActive = false;
+    _pending = null;
+    voice.onStatus = null;
+    voice.onError = null;
+    orb = OrbState.thinking;
+    transcript = 'Live jud raha hai...';
+    notifyListeners();
+    await voice.stopAll();
+    if (run != _run) return;
+
+    bool mine() => identical(_live, live);
+    live.onSpeaking = (speaking) {
+      if (!mine()) return;
+      orb = speaking ? OrbState.speaking : OrbState.listening;
+      notifyListeners();
+    };
+    live.onText = (user, bot) {
+      if (!mine()) return;
+      if (_liveStop.hasMatch(user)) {
+        _closeLive('Theek hai, Live band.');
+        return;
+      }
+      // lambe jawab me aakhri hissa dikhao
+      final t = bot.isNotEmpty ? bot : user;
+      if (t.isEmpty) return;
+      transcript =
+          t.length > 120 ? '...${t.substring(t.length - 120)}' : t;
+      notifyListeners();
+    };
+    live.onTurn = (user, bot) {
+      if (!mine()) return;
+      if (user.isNotEmpty && bot.isNotEmpty) {
+        chat.addLocal(user, bot);
+      } else if (bot.isNotEmpty) {
+        chat.addReply(bot);
+      }
+      // "bas" ya "ruko" akela bola ho to band
+      if (CommandService.isStop(user)) _closeLive('Theek hai, Live band.');
+    };
+    live.onTool = (name, args) => _liveTool(live, name, args);
+    live.onClosed = (reason) {
+      if (!mine()) return;
+      chat.addReply(reason);
+      _closeLive(reason);
+    };
+
+    final slot = VoiceStudio.slotForAgent(chat.agent);
+    final chosen = slot == null ? null : VoiceStudio.instance.cfg(slot).voice;
+    final why = await live.start(
+      apiKey: ApiKey.value,
+      voice: chosen ?? voice.geminiVoice,
+      prompt: _livePrompt(),
+      tools: [
+        for (final t in AgentService.tools)
+          if (!_notInLive.contains(t['name'])) t
+      ],
+    );
+    if (run != _run || !mine()) return;
+    if (why != null) {
+      _live = null;
+      chat.addLocal(heard, why);
+      await _sayAndStop(why);
+      return;
+    }
+    chat.addLocal(heard,
+        'Live chalu hai. Band karne ke liye Stop dabao ya "live band karo" bolo.');
+    orb = OrbState.listening;
+    transcript = 'Live hoon, boliye...';
+    notifyListeners();
+  }
+
+  Future<void> _closeLive(String say) async {
+    if (_live == null) return;
+    await stop();
+    _cancelled = false;
+    await _sayAndStop(say);
+  }
+
+  Future<String> _liveTool(
+      LiveService live, String name, Map<String, dynamic> args) async {
+    if (_notInLive.contains(name)) return _sayNotInLive;
+    final cmd = await AgentService.build(
+      [
+        {'name': name, 'args': args}
+      ],
+      memories: List.of(chat.memories),
+      remember: chat.addMemory,
+      forget: chat.removeMemory,
+    );
+    if (!identical(_live, live)) return '';
+    if (cmd is ScreenCmd ||
+        cmd is ContactCmd ||
+        SocialService.needsConfirm(cmd.reply)) {
+      return _sayNotInLive;
+    }
+    // doosra app khulne ya gaana bajne wala kaam: Live band karke karo
+    const leaves = {
+      'open_app', 'play_music', 'youtube_search', 'maps_search', 'web_search',
+      'open_settings',
+    };
+    final music = name == 'media_control' && args['action'] != 'pause';
+    if ((leaves.contains(name) || music) && cmd.reply.startsWith('Theek hai')) {
+      final said = live.heard;
+      Future(() async {
+        if (!identical(_live, live)) return;
+        await stop();
+        _cancelled = false;
+        chat.addLocal(said.isEmpty ? 'Live hukm' : said, cmd.reply);
+        await _runCommand(cmd);
+      });
+      return cmd.reply;
+    }
+    await cmd.run();
+    return SocialService.takeProblem() ??
+        RoutineService.takeProblem() ??
+        cmd.reply;
+  }
+
   Future<void> _handleFinal(String text) async {
     if (_cancelled) return;
     final t = text.trim();
@@ -713,6 +898,10 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if ((handsFree || _remote) && CommandService.isStop(t)) {
       await stop();
+      return;
+    }
+    if (_wantsLive(t)) {
+      await _startLive(t);
       return;
     }
 
@@ -836,6 +1025,9 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       _remote = false;
       WakeService.done();
     }
+    final live = _live;
+    _live = null;
+    if (live != null) await live.stop();
     await voice.stopAll();
     orb = OrbState.idle;
     transcript = '';
