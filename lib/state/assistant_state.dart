@@ -68,6 +68,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     'arya': 'Despina',
     'doom': 'Alnilam',
     'venom': 'Algenib',
+    'deadpool': 'Puck',
   };
 
   final ChatState chat;
