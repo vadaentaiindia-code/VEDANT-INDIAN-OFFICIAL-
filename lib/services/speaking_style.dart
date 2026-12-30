@@ -56,6 +56,30 @@ class SpeakingStyle {
       ['Bilkul', 'Haan zaroor', 'Abhi lijiye'],
       ['हाँ, बताइए!', 'जी, सुन रही हूँ।', 'क्या करूँ आपके लिए?'],
     ),
+    'guru': SpeakingStyle(
+      false,
+      'patient, warm and encouraging Indian teacher, clear and unhurried',
+      ['Bahut accha', 'Theek hai', 'Chaliye samajhte hain'],
+      ['जी, क्या सीखना है?', 'पूछिए, आराम से समझाता हूँ।'],
+    ),
+    'arya': SpeakingStyle(
+      true,
+      'confident, friendly and professional Indian woman, medium pace',
+      ['Ji', 'Bilkul', 'Dekhte hain'],
+      ['जी, बताइए, काम कैसा चल रहा है?', 'हाँ, मैं सुन रही हूँ।'],
+    ),
+    'doom': SpeakingStyle(
+      false,
+      'very deep, slow, regal and proud, dramatic pauses',
+      ['Theek hai', 'Doom ne sun liya', 'Ho jayega'],
+      ['बोलो, Doom सुन रहा है।', 'कहो, क्या चाहिए?'],
+    ),
+    'venom': SpeakingStyle(
+      false,
+      'deep, raspy, playful and mischievous',
+      ['Haan dost', 'Hum kar dete hain', 'Theek hai dost'],
+      ['हाँ दोस्त, हम सुन रहे हैं।', 'बोलो दोस्त, हम तैयार हैं।'],
+    ),
   };
 
   static SpeakingStyle of(String agentId) => _all[agentId] ?? _all['vedant']!;
