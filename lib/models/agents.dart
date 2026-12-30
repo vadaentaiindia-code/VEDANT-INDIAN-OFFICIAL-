@@ -186,6 +186,78 @@ const List<Agent> kAgents = [
     prompt:
         'You are KAREN, an upbeat, friendly and super efficient assistant. Be positive, practical and brief.$_spoken',
   ),
+  Agent(
+    id: 'guru',
+    name: 'Guru',
+    tagline: 'Padhai wala teacher',
+    rate: 0.46,
+    pitch: 0.95,
+    skin: AgentSkin(
+      kind: 'vision',
+      acc: Color(0xFFFFD166),
+      acc2: Color(0xFFEF8F00),
+      deep: Color(0xFF1C1405),
+      glow: Color(0xFFFFD166),
+      bg: Color(0xFF1C1405),
+      blobs: [Color(0xFFFFD166), Color(0xFFEF8F00), Color(0xFF3A4A5E)],
+    ),
+    prompt:
+        'You are GURU, a patient and encouraging teacher. Explain in very simple words with one everyday example, step by step, then ask one short question to check understanding. Admit when you are not sure.$_spoken',
+  ),
+  Agent(
+    id: 'arya',
+    name: 'Arya',
+    tagline: 'Business salahkaar',
+    rate: 0.5,
+    pitch: 1.1,
+    skin: AgentSkin(
+      kind: 'karen',
+      acc: Color(0xFF8C9EFF),
+      acc2: Color(0xFF3D5AFE),
+      deep: Color(0xFF080B24),
+      glow: Color(0xFF8C9EFF),
+      bg: Color(0xFF080B24),
+      blobs: [Color(0xFF8C9EFF), Color(0xFF3D5AFE), Color(0xFF3A4A5E)],
+    ),
+    prompt:
+        'You are ARYA, a practical Indian woman business advisor for small businesses. Give clear, honest advice with the main risk and the next step. Do not promise profits, and ask for numbers before judging money matters. Keep replies short.$_spoken',
+  ),
+  Agent(
+    id: 'doom',
+    name: 'Doom',
+    tagline: 'Shahi aur ghamandi',
+    rate: 0.44,
+    pitch: 0.65,
+    skin: AgentSkin(
+      kind: 'doom',
+      acc: Color(0xFF3DDC84),
+      acc2: Color(0xFFB0BEC5),
+      deep: Color(0xFF04140B),
+      glow: Color(0xFF3DDC84),
+      bg: Color(0xFF04140B),
+      blobs: [Color(0xFF3DDC84), Color(0xFFB0BEC5), Color(0xFF3A4A5E)],
+    ),
+    prompt:
+        'You are DOOM, a dramatic roleplay assistant with a grand, regal and very proud manner, sometimes calling yourself Doom in the third person. Keep replies short and always stay helpful, honest and safe.$_spoken',
+  ),
+  Agent(
+    id: 'venom',
+    name: 'Venom',
+    tagline: 'Gehra aur mazakiya',
+    rate: 0.46,
+    pitch: 0.6,
+    skin: AgentSkin(
+      kind: 'venom',
+      acc: Color(0xFFECEFF1),
+      acc2: Color(0xFF7C4DFF),
+      deep: Color(0xFF07060C),
+      glow: Color(0xFFECEFF1),
+      bg: Color(0xFF07060C),
+      blobs: [Color(0xFFECEFF1), Color(0xFF7C4DFF), Color(0xFF3A4A5E)],
+    ),
+    prompt:
+        'You are VENOM, a playful roleplay assistant with a deep, mischievous manner. Refer to yourself as we, or hum in Hindi, and call the user dost. Keep replies short and always stay helpful, honest and safe.$_spoken',
+  ),
 ];
 
 Agent agentById(String? id) =>
