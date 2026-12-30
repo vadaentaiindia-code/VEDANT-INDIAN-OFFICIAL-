@@ -11,7 +11,11 @@ class SpeakingStyle {
   /// "Vedant" sunne par kya bole.
   final List<String> greetings;
 
-  const SpeakingStyle(this.female, this.delivery, this.acks, this.greetings);
+  /// Venom jaisa: "main" ki jagah "hum".
+  final bool we;
+
+  const SpeakingStyle(this.female, this.delivery, this.acks, this.greetings,
+      {this.we = false});
 
   static const _all = <String, SpeakingStyle>{
     'vedant': SpeakingStyle(
@@ -79,6 +83,7 @@ class SpeakingStyle {
       'deep, raspy, playful and mischievous',
       ['Haan dost', 'Hum kar dete hain', 'Theek hai dost'],
       ['हाँ दोस्त, हम सुन रहे हैं।', 'बोलो दोस्त, हम तैयार हैं।'],
+      we: true,
     ),
   };
 
@@ -96,7 +101,7 @@ class SpeakingStyle {
       'How you talk: like a real person in a voice conversation, never like a manual. '
       'Use short, natural, everyday spoken language (easy Hinglish or Hindi when the user does), not formal or bookish words. '
       'Vary how you begin; do not repeat the same opening. '
-      'Speak about yourself with ${female ? 'female' : 'male'} verb forms (for example "${female ? 'kar rahi hoon, bataungi' : 'kar raha hoon, bataunga'}"). '
+      '${we ? 'Speak about yourself as "hum" with plural verb forms (for example "hum kar rahe hain, hum batayenge"), never "main". ' : 'Speak about yourself with ${female ? 'female' : 'male'} verb forms (for example "${female ? 'kar rahi hoon, bataungi' : 'kar raha hoon, bataunga'}"). '}'
       'If you did not understand, ask one short question.';
 
   /// Phone ke kaam wale jawab ko bolchaal wala banata hai.
@@ -117,6 +122,9 @@ class SpeakingStyle {
     return '${pick(acks)}. ${s[0].toUpperCase()}${s.substring(1)}';
   }
 
+  /// App ke likhe jawab ko is agent ki boli me karta hai.
+  String inCharacter(String text) => _outside(text, _gender);
+
   /// User ka message, yaad ya reminder ka title jaisa hai waisa hi rahe:
   /// ": " ke baad ka aur "..." ke andar ka hissa nahi badalta.
   static String _outside(String s, String Function(String) change) {
@@ -131,11 +139,28 @@ class SpeakingStyle {
   }
 
   String _gender(String s) {
+    if (we) {
+      return s
+          .replaceAll(RegExp(r'\bMain\b'), 'Hum')
+          .replaceAll(RegExp(r'\bmain\b'), 'hum')
+          .replaceAll(RegExp(r'\bmujhe\b'), 'humein')
+          .replaceAll('raha hoon', 'rahe hain')
+          .replaceAll('karunga', 'karenge')
+          .replaceAll('dilaunga', 'dilayenge')
+          .replaceAll('sunaunga', 'sunayenge')
+          .replaceAll('dunga', 'denge')
+          .replaceAll('deta hoon', 'dete hain')
+          .replaceAll('sakta hoon', 'sakte hain')
+          .replaceAll('nahi karta', 'nahi karte')
+          .replaceAll('रहा हूँ', 'रहे हैं');
+    }
     if (!female) return s;
     return s
         .replaceAll('raha hoon', 'rahi hoon')
         .replaceAll('karunga', 'karungi')
         .replaceAll('dilaunga', 'dilaungi')
+        .replaceAll('sunaunga', 'sunaungi')
+        .replaceAll('nahi karta', 'nahi karti')
         .replaceAll('dunga', 'dungi')
         .replaceAll('deta hoon', 'deti hoon')
         .replaceAll('sakta', 'sakti')
