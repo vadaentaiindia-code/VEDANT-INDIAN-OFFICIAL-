@@ -85,6 +85,12 @@ class SpeakingStyle {
       ['हाँ दोस्त, हम सुन रहे हैं।', 'बोलो दोस्त, हम तैयार हैं।'],
       we: true,
     ),
+    'deadpool': SpeakingStyle(
+      false,
+      'fast, energetic, cheeky and playful man with comic timing',
+      ['Lo ji', 'Arre bilkul', 'Ho gaya samjho'],
+      ['हाँ बोलो, Deadpool हाज़िर है!', 'अरे वाह, याद किया? बोलो बोलो।'],
+    ),
   };
 
   static SpeakingStyle of(String agentId) => _all[agentId] ?? _all['vedant']!;
