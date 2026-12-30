@@ -741,7 +741,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     final mem = chat.memories.isEmpty
         ? ''
         : '\nKnown facts about the user: ${chat.memories.join('; ')}.';
-    return '${chat.agent.prompt}\n'
+    return '${chat.agent.prompt}\n${ChatState.identity(chat.agent)}\n'
         'This is a live voice conversation. Speak short, natural sentences in the '
         'language of the user (Hindi or Hinglish by default). Never use markdown or lists. '
         'Stay in character. Your way of speaking: ${_style.delivery}. '
