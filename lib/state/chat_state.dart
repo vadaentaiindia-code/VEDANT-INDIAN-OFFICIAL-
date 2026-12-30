@@ -89,7 +89,18 @@ class ChatState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  // agent badalne ke baad AI ko pichhle agent ki baatein na bhejen,
+  // warna wo uska naam aur andaaz utha leta hai
+  int _from = 0;
+
+  /// Har agent ko apna naam pakka yaad rahe.
+  static String identity(Agent a) =>
+      'Your name is ${a.name}. If you say your name or who you are, use only this name. '
+      'Earlier replies in this chat may be from a different assistant with another name; '
+      'never take that name or its way of speaking.';
+
   void setAgent(Agent a) {
+    if (a.id != agent.id) _from = messages.length;
     agent = a;
     _save();
     notifyListeners();
@@ -130,6 +141,7 @@ class ChatState extends ChangeNotifier {
       if (sessions.length > 50) sessions.removeLast();
     }
     messages = [];
+    _from = 0;
     _save();
     notifyListeners();
   }
@@ -185,7 +197,7 @@ class ChatState extends ChangeNotifier {
     final mem = memories.isEmpty
         ? ''
         : '\nKnown facts about the user: ${memories.join('; ')}.';
-    return '${agent.prompt}\n${lens[replyStyle]}\n'
+    return '${agent.prompt}\n${identity(agent)}\n${lens[replyStyle]}\n'
         'Reply in the same language the user used (Hindi, English or Hinglish).\n'
         '${SpeakingStyle.of(agent.id).promptRules}$mem';
   }
@@ -306,8 +318,9 @@ class ChatState extends ChangeNotifier {
     _save();
     notifyListeners();
 
-    final recent =
-        messages.length > 20 ? messages.sublist(messages.length - 20) : messages;
+    var start = messages.length > 20 ? messages.length - 20 : 0;
+    if (_from > start && _from < messages.length) start = _from;
+    final recent = messages.sublist(start);
     final history = recent
         .map((m) => {'role': m.isUser ? 'user' : 'model', 'text': m.text})
         .toList();
