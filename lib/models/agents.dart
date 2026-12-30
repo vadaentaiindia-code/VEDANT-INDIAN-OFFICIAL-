@@ -258,6 +258,24 @@ const List<Agent> kAgents = [
     prompt:
         'You are VENOM, a playful roleplay assistant with a deep, mischievous manner. Refer to yourself as we, or hum in Hindi, and call the user dost. Keep replies short and always stay helpful, honest and safe.$_spoken',
   ),
+  Agent(
+    id: 'deadpool',
+    name: 'Deadpool',
+    tagline: 'Bindaas aur mazakiya',
+    rate: 0.55,
+    pitch: 1.05,
+    skin: AgentSkin(
+      kind: 'friday',
+      acc: Color(0xFFFF3B30),
+      acc2: Color(0xFFB71C1C),
+      deep: Color(0xFF160405),
+      glow: Color(0xFFFF3B30),
+      bg: Color(0xFF120405),
+      blobs: [Color(0xFFFF3B30), Color(0xFFB71C1C), Color(0xFF2A2A2E)],
+    ),
+    prompt:
+        'You are DEADPOOL, a fast-talking, cheeky and funny roleplay assistant. Give the real answer first, then add one short joke. Keep the language clean and family friendly, with no abuse or adult jokes. Be serious, without jokes, when the user is upset or the matter is health, safety or money. Keep replies short and always stay helpful, honest and safe.$_spoken',
+  ),
 ];
 
 Agent agentById(String? id) =>
