@@ -63,6 +63,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     'friday': 'Zephyr',
     'vision': 'Sadaltager',
     'ultron': 'Algenib',
+    'karen': 'Leda',
+    'guru': 'Rasalgethi',
+    'arya': 'Despina',
+    'doom': 'Alnilam',
+    'venom': 'Algenib',
   };
 
   final ChatState chat;
@@ -126,6 +131,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
     voice.geminiVoice = v;
     voice.style = _style.delivery;
+    voice.female = _style.female;
   }
 
   @override
@@ -610,11 +616,12 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (run != _run) return;
     if (problem != null) {
-      chat.addReply(problem);
+      final said = _style.inCharacter(problem);
+      chat.addReply(said);
       orb = OrbState.speaking;
-      transcript = problem;
+      transcript = said;
       notifyListeners();
-      await _say(problem);
+      await _say(said);
       if (run != _run) return;
     }
     await _carryOn('${cmd.reply}');
@@ -674,13 +681,14 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _screenTask = true;
     final r = await ScreenService.run(action, label: label);
     if (run != _run) return;
+    final shown = _style.inCharacter(r.shown);
     if (logged) {
-      chat.setLastReply(r.shown);
+      chat.setLastReply(shown);
     } else {
-      chat.addLocal(heard, r.shown);
+      chat.addLocal(heard, shown);
     }
     orb = OrbState.speaking;
-    transcript = r.shown;
+    transcript = shown;
     notifyListeners();
     if (r.content.isNotEmpty) {
       // screen ki baatein phone ki awaaz me, cloud awaaz me nahi
@@ -692,7 +700,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
           voiceName: c?.voice,
           onDevice: true);
     } else if (r.say.isNotEmpty) {
-      await _say(r.say);
+      await _say(_style.inCharacter(r.say));
     }
     if (run != _run) return;
     if (handsFree) {
@@ -736,12 +744,15 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     return '${chat.agent.prompt}\n'
         'This is a live voice conversation. Speak short, natural sentences in the '
         'language of the user (Hindi or Hinglish by default). Never use markdown or lists. '
+        'Stay in character. Your way of speaking: ${_style.delivery}. '
+        'Your tools give you weather, location, battery and time, so call them for these. '
         'For phone calls, WhatsApp messages, or reading or tapping the screen, ask the user to say "live band karo" first.\n'
         '${_style.promptRules}$mem\n${AgentService.rules()}';
   }
 
-  Future<void> _sayAndStop(String text) async {
+  Future<void> _sayAndStop(String raw) async {
     final run = _run;
+    final text = _style.inCharacter(raw);
     orb = OrbState.speaking;
     transcript = text;
     notifyListeners();
@@ -813,11 +824,10 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       _closeLive(reason);
     };
 
-    final slot = VoiceStudio.slotForAgent(chat.agent);
-    final chosen = slot == null ? null : VoiceStudio.instance.cfg(slot).voice;
+    // Voice Studio wali awaaz phone ki hoti hai, Live me nahi chalti
     final why = await live.start(
       apiKey: ApiKey.value,
-      voice: chosen ?? voice.geminiVoice,
+      voice: voice.geminiVoice,
       prompt: _livePrompt(),
       tools: [
         for (final t in AgentService.tools)
@@ -974,7 +984,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (cmd != null) {
-      chat.addLocal(t, cmd.reply as String);
+      chat.addLocal(t, _style.inCharacter(cmd.reply as String));
       await _runCommand(cmd);
       return;
     }
