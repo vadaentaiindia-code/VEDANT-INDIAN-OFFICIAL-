@@ -201,6 +201,40 @@ class _OrbPainter extends CustomPainter {
         _dash(cv, 104, [0.1, 6], -h * 0.3,
             _stroke(sk.acc2.withOpacity(0.8), 2, cap: StrokeCap.round));
         break;
+      case 'doom':
+        // lohe jaise do ashtkon aur beech me hari lakeerein
+        for (final ring in [
+          [142.0, h * 0.18, 3.0],
+          [112.0, -h * 0.25, 1.2],
+        ]) {
+          final path = Path();
+          for (var i = 0; i < 8; i++) {
+            final a = ring[1] + i * math.pi / 4;
+            final x = math.cos(a) * ring[0], y = math.sin(a) * ring[0];
+            i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+          }
+          path.close();
+          cv.drawPath(path, _stroke(sk.acc2.withOpacity(0.75), ring[2]));
+        }
+        _dash(cv, 126, [26, 14], h * 0.35, _stroke(sk.acc.withOpacity(0.9), 6));
+        break;
+      case 'venom':
+        // behti hui lehrdaar lakeerein
+        for (var n = 0; n < 3; n++) {
+          final path = Path();
+          for (var i = 0; i <= 120; i++) {
+            final a = i * math.pi / 60;
+            final r = 112.0 +
+                n * 14 +
+                9 * math.sin(a * (5 + n) + h * (n.isEven ? 2 : -2));
+            final x = math.cos(a) * r, y = math.sin(a) * r;
+            i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+          }
+          path.close();
+          cv.drawPath(path,
+              _stroke((n == 1 ? sk.acc2 : sk.acc).withOpacity(0.7), 3.0 - n));
+        }
+        break;
       default:
         _petals(cv, h * 0.2, 8, 100, 19, 56, sk.acc, sk.acc2, 0.7);
         _petals(cv, -h * 0.3 + math.pi / 8, 8, 125, 10, 28, sk.acc2, sk.acc,
