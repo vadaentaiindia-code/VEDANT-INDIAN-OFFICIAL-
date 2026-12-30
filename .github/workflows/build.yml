@@ -465,7 +465,11 @@ jobs:
                   VedantWakeService.instance?.hideBubble()
               }
 
+              private var live: VedantLive? = null
+
               override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+                  live?.stop()
+                  live = null
                   VedantWakeService.dart = null
                   VedantWakeService.instance?.endSession()
                   super.cleanUpFlutterEngine(flutterEngine)
@@ -707,6 +711,7 @@ jobs:
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                   super.configureFlutterEngine(flutterEngine)
+                  live = VedantLive(this, flutterEngine.dartExecutor.binaryMessenger)
                   val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vedant/accessibility")
                   VedantWakeService.dart = channel
                   channel.setMethodCallHandler { call, result ->
@@ -978,6 +983,221 @@ jobs:
           </application>'''
           s = s.replace('</application>', svc, 1)
           open(p, 'w').write(s)
+          EOF
+
+      - name: Live awaaz banao
+        run: |
+          MA=$(find android/app/src/main -name MainActivity.kt | head -1)
+          F="$(dirname "$MA")/VedantLive.kt"
+          grep -m1 '^package ' "$MA" > "$F"
+          cat >> "$F" <<'EOF'
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.pm.PackageManager
+          import android.media.AudioAttributes
+          import android.media.AudioDeviceInfo
+          import android.media.AudioFormat
+          import android.media.AudioManager
+          import android.media.AudioRecord
+          import android.media.AudioTrack
+          import android.media.MediaRecorder
+          import android.media.audiofx.AcousticEchoCanceler
+          import android.media.audiofx.NoiseSuppressor
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.WindowManager
+          import io.flutter.plugin.common.BinaryMessenger
+          import io.flutter.plugin.common.EventChannel
+          import io.flutter.plugin.common.MethodChannel
+          import java.util.concurrent.LinkedBlockingQueue
+          import java.util.concurrent.TimeUnit
+
+          // Live baatcheet: mic se 16 kHz awaaz Dart ko, Dart se 24 kHz awaaz speaker par
+          class VedantLive(private val activity: Activity, messenger: BinaryMessenger) : EventChannel.StreamHandler {
+              private val main = Handler(Looper.getMainLooper())
+              private val audio = activity.getSystemService(AudioManager::class.java)
+              private val focus = AudioManager.OnAudioFocusChangeListener { }
+              private val queue = LinkedBlockingQueue<ByteArray>()
+              private var sink: EventChannel.EventSink? = null
+              private var recorder: AudioRecord? = null
+              private var track: AudioTrack? = null
+              private var echo: AcousticEchoCanceler? = null
+              private var noise: NoiseSuppressor? = null
+              private var micThread: Thread? = null
+              private var playThread: Thread? = null
+
+              @Volatile
+              private var session = 0
+
+              @Volatile
+              private var flushes = 0
+
+              init {
+                  MethodChannel(messenger, "vedant/live").setMethodCallHandler { call, result ->
+                      when (call.method) {
+                          "start" -> result.success(start())
+                          "play" -> {
+                              val data = call.arguments as? ByteArray
+                              if (data != null && track != null) queue.offer(data)
+                              result.success(null)
+                          }
+                          "flush" -> {
+                              flush()
+                              result.success(null)
+                          }
+                          "stop" -> {
+                              stop()
+                              result.success(null)
+                          }
+                          else -> result.notImplemented()
+                      }
+                  }
+                  EventChannel(messenger, "vedant/live_audio").setStreamHandler(this)
+              }
+
+              override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                  sink = events
+              }
+
+              override fun onCancel(arguments: Any?) {
+                  sink = null
+              }
+
+              private fun start(): Map<String, Any> {
+                  stop()
+                  if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      return mapOf("ok" to false)
+                  }
+                  try {
+                      val inMin = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                      val input = AudioRecord(
+                          MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                          AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(inMin, 6400)
+                      )
+                      recorder = input
+                      if (input.state != AudioRecord.STATE_INITIALIZED) {
+                          stop()
+                          return mapOf("ok" to false)
+                      }
+                      if (AcousticEchoCanceler.isAvailable()) {
+                          echo = AcousticEchoCanceler.create(input.audioSessionId)
+                          echo?.setEnabled(true)
+                      }
+                      if (NoiseSuppressor.isAvailable()) {
+                          noise = NoiseSuppressor.create(input.audioSessionId)
+                          noise?.setEnabled(true)
+                      }
+
+                      val outMin = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                      val output = AudioTrack.Builder()
+                          .setAudioAttributes(
+                              AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                  .build()
+                          )
+                          .setAudioFormat(
+                              AudioFormat.Builder()
+                                  .setSampleRate(24000)
+                                  .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                  .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                  .build()
+                          )
+                          .setBufferSizeInBytes(maxOf(outMin, 9600))
+                          .setTransferMode(AudioTrack.MODE_STREAM)
+                          .build()
+                      track = output
+
+                      @Suppress("DEPRECATION")
+                      audio.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                      activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                      input.startRecording()
+                      output.play()
+
+                      val mine = ++session
+                      micThread = Thread {
+                          val buffer = ByteArray(3200)
+                          while (mine == session) {
+                              val n = input.read(buffer, 0, buffer.size)
+                              if (n <= 0) break
+                              val chunk = buffer.copyOf(n)
+                              main.post { if (mine == session) sink?.success(chunk) }
+                          }
+                      }.also { it.start() }
+                      playThread = Thread {
+                          while (mine == session) {
+                              val data = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                              val seen = flushes
+                              var at = 0
+                              while (at < data.size && mine == session && seen == flushes) {
+                                  val n = output.write(data, at, minOf(data.size - at, 4800))
+                                  if (n <= 0) break
+                                  at += n
+                              }
+                          }
+                      }.also { it.start() }
+
+                      // taar wale headphone ho to bolte waqt bhi mic sunta rahe
+                      val headphones = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                          it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                              it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                              it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                      }
+                      return mapOf("ok" to true, "headphones" to headphones)
+                  } catch (e: Exception) {
+                      stop()
+                      return mapOf("ok" to false)
+                  }
+              }
+
+              private fun flush() {
+                  flushes++
+                  queue.clear()
+                  try {
+                      track?.pause()
+                      track?.flush()
+                      track?.play()
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun stop() {
+                  val input = recorder
+                  val output = track
+                  if (input == null && output == null) return
+                  recorder = null
+                  track = null
+                  session++
+                  queue.clear()
+                  // pehle roko taaki read/write me atke thread bahar aayein
+                  try {
+                      input?.stop()
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      output?.pause()
+                      output?.flush()
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      micThread?.join(500)
+                      playThread?.join(500)
+                  } catch (e: InterruptedException) {
+                  }
+                  micThread = null
+                  playThread = null
+                  echo?.release()
+                  noise?.release()
+                  echo = null
+                  noise = null
+                  input?.release()
+                  output?.release()
+                  @Suppress("DEPRECATION")
+                  audio.abandonAudioFocus(focus)
+                  activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+              }
+          }
           EOF
 
       - name: Wake word service banao
