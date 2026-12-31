@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/voice_profiles.dart';
 import '../services/agent_service.dart';
+import '../services/agent_team.dart';
 import '../services/api_key.dart';
 import '../services/clock_service.dart';
 import '../services/command_service.dart';
@@ -35,7 +36,102 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
           RoutineService.cancel();
           return stop();
         });
+    AgentTeam.onSwitch = (agent, heard) =>
+        summon(agent, heard: heard, listen: false);
     _load();
+  }
+
+  /// Poori screen wala intro jiska chal raha hai (na ho to null).
+  Agent? intro;
+  String introLine = '';
+  bool _introListen = false;
+  String _introRest = '';
+
+  /// Agent ko bulao: uska animation chale, wo apna intro de, fir baat jaari rahe.
+  /// [heard] khali ho to user ki taraf se chat me kuch nahi likhte.
+  Future<void> summon(Agent a,
+      {String heard = '',
+      bool listen = true,
+      bool log = true,
+      String rest = '',
+      Future<void> Function()? then}) async {
+    final run = ++_run;
+    final live = _live;
+    _live = null;
+    _ear++;
+    _pending = null;
+    _wakeActive = false;
+    _screenTask = false;
+    _cancelled = false;
+    voice.onStatus = null;
+    voice.onError = null;
+    if (live != null) await live.stop();
+    await voice.stopAll();
+    if (run != _run) return;
+
+    chat.setAgent(a); // awaaz bhi isi se badalti hai
+    final line = AgentTeam.intro(a, hindi: chat.locale == 'hi_IN');
+    if (heard.isNotEmpty) {
+      chat.addLocal(heard, line);
+    } else if (log) {
+      chat.addReply(line);
+    }
+    if (!_remote && !_bgPaused) {
+      intro = a;
+      introLine = line;
+      _introListen = listen;
+      _introRest = rest;
+    }
+    orb = OrbState.speaking;
+    transcript = line;
+    notifyListeners();
+
+    final clock = Stopwatch()..start();
+    await _say(line);
+    if (run != _run || _cancelled) return;
+    if (intro != null) {
+      // animation poora dikhe, chahe awaaz jaldi khatam ho jaaye
+      final left = 2800 - clock.elapsedMilliseconds;
+      if (left > 0) await Future.delayed(Duration(milliseconds: left));
+      if (run != _run || _cancelled) return;
+      intro = null;
+      notifyListeners();
+    }
+    if (then != null) {
+      await then();
+    } else if (rest.isNotEmpty) {
+      await _handleFinal(rest);
+    } else if (listen) {
+      if (_bgPaused && background) _goRemote();
+      await _listen();
+    } else {
+      await stop();
+    }
+  }
+
+  /// Intro ko chhoo kar aage badho.
+  Future<void> skipIntro() async {
+    if (intro == null) return;
+    final listen = _introListen;
+    final rest = _introRest;
+    await stop();
+    if (!listen) return;
+    _cancelled = false;
+    if (rest.isNotEmpty) {
+      await _handleFinal(rest);
+    } else {
+      await _listen();
+    }
+  }
+
+  /// Bolne me kisi agent ko bulaya gaya ho to bulao.
+  Future<bool> _tryCall(String heard) async {
+    final call = AgentTeam.match(heard);
+    if (call == null) return false;
+    // jo saamne hai use "hey" bolna sirf aam jagana hai
+    if (call.hello && call.agent.id == chat.agent.id) return false;
+    await summon(call.agent, heard: heard.trim(), rest: call.rest);
+    return true;
   }
 
   // "Meera" akela wake word nahi: "mera" se aur contact ke naam se takrata hai
@@ -233,6 +329,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       if (orb != OrbState.idle) await stop();
       _cancelled = false;
       await voice.init();
+      if (await _tryCall(spoken)) return;
       _callMeera(spoken);
       final t = _stripStart(spoken);
       if (t.isEmpty) {
@@ -312,6 +409,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     orb = OrbState.thinking;
     // bolna khatam hone tak rukne wali setting yahin lagti hai
     await voice.prepare();
+    if (await _tryCall(heard)) return;
     _callMeera(heard);
     final t = _stripStart(heard);
     if (t.isEmpty) {
@@ -447,6 +545,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _wakeFinal(String t) async {
     if (orb == OrbState.idle && !_hasWake(t)) return;
+    if (AgentTeam.match(t) != null) {
+      _wakeActive = false;
+      _cancelled = false;
+      if (await _tryCall(t)) return;
+    }
     _callMeera(t);
     final rest = _strip(t);
     _wakeActive = false;
@@ -563,7 +666,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     final t = await WakeService.hear(chat.locale);
     if (run != _run || _cancelled) return;
     if (t != null && t.trim().isNotEmpty) {
-      await _handleFinal(_stripStart(t));
+      // "Jarvis ko bulao" me se naam nahi hatana
+      await _handleFinal(AgentTeam.match(t) != null ? t : _stripStart(t));
     } else if (!_remote) {
       // is beech app saamne aa gaya
       await _listen(misses);
@@ -748,6 +852,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         'This is a live voice conversation. Speak short, natural sentences in the '
         'language of the user (Hindi or Hinglish by default). Never use markdown or lists. '
         'Stay in character. Your way of speaking: ${_style.delivery}. '
+        '${AgentTeam.roster(chat.agent)} '
         'Your tools give you weather, location, battery and time, so call them for these. '
         'For phone calls, WhatsApp messages, or reading or tapping the screen, ask the user to say "live band karo" first.\n'
         '${_style.promptRules}$mem\n${AgentService.rules()}';
@@ -860,6 +965,19 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<String> _liveTool(
       LiveService live, String name, Map<String, dynamic> args) async {
+    if (name == 'switch_agent') {
+      final next = AgentTeam.find('${args['name']}');
+      if (next == null) return 'There is no teammate with that name.';
+      final said = live.heard;
+      // naya agent apna intro de, fir Live usi ki awaaz me dobara chalu
+      Future(() async {
+        if (!identical(_live, live)) return;
+        await summon(next,
+            heard: said.isEmpty ? '${next.name} ko bulao' : said,
+            then: () => _startLive(''));
+      });
+      return '';
+    }
     if (_notInLive.contains(name)) return _sayNotInLive;
     final cmd = await AgentService.build(
       [
@@ -917,6 +1035,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       await _startLive(t);
       return;
     }
+    if (await _tryCall(t)) return;
     // jawab wala message sabse pehle: usme "phir" ya "alarm" jaise shabd ho sakte hain
     final answering = ReplyService.parse(t);
     if (answering != null) {
@@ -1008,6 +1127,12 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final action = chat.action;
+    if (action is SwitchCmd) {
+      final after = action.then;
+      await summon(action.agent,
+          then: after == null ? null : () => _runCommand(after));
+      return;
+    }
     if (action is ScreenCmd) {
       await action.run();
       if (_cancelled) return;
@@ -1043,6 +1168,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _cancelled = true;
     _pending = null;
     _wakeActive = false;
+    intro = null;
     if (_remote) {
       _remote = false;
       WakeService.done();
