@@ -8,6 +8,7 @@ import 'quick_commands.dart';
 import 'reminder_service.dart';
 import 'social_service.dart';
 import 'weather_service.dart';
+import 'reply_service.dart';
 import 'routine_service.dart';
 
 /// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
@@ -51,6 +52,7 @@ class AgentService {
         'When the user asks for a phone action, call the tools, one call per action, in the order asked. '
         'Never say that you did something unless you call the tool for it. '
         'Call or message only when the user clearly asks. If a name or message is missing, ask for it. '
+        'To answer a message that has arrived use reply_message; use whatsapp_message only to send a new one. '
         'People say the same thing in many ways, for example "thoda neeche dikhao" means scroll down, '
         '"andhera hai" means torch on, "koi message aaya kya" means read notifications. '
         'If a tool fits, use it; never reply that a service is not available when a tool can do it. '
@@ -104,6 +106,11 @@ class AgentService {
             {'name': _str('Contact name as the user said it')}),
         _tool('whatsapp_message', 'Send a WhatsApp message to a saved contact.', {
           'name': _str('Contact name as the user said it'),
+          'message': _str('Only the text to send'),
+        }),
+        _tool('reply_message',
+            'Reply to a message that just arrived (WhatsApp, SMS and other chat notifications).', {
+          'name': _str('Sender or chat name as the user said it; empty for the latest message'),
           'message': _str('Only the text to send'),
         }),
         _tool(
@@ -304,6 +311,20 @@ class AgentService {
               found.reply.replaceFirst(
                   RegExp(r' (karun|bhejun)\? Haan ya cancel bolo\.$'), ''),
               found);
+          break;
+        case 'reply_message':
+          if (s('message').isEmpty) break;
+          final back = await ReplyService.command(s('name'), s('message')).resolve();
+          if (!SocialService.needsConfirm(back.reply)) {
+            problems.add(back.reply);
+            break;
+          }
+          confirm = true;
+          add(
+              quiet,
+              back.reply.replaceFirst(
+                  RegExp(r' bhejun\? Haan ya cancel bolo\.$'), ''),
+              back);
           break;
         case 'weather':
           answers.add(await WeatherService.report(
