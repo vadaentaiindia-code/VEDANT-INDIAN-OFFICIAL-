@@ -342,6 +342,33 @@ class SocialService {
     return p;
   }
 
+  /// Kaam ke baad user ko batane wali baat (nateeja ya wajah).
+  static void report(String text) => _problem = text;
+
+  /// "bhejo ki main aa raha hoon" -> "main aa raha hoon"
+  static String cleanMessage(String s) => _cleanMsg(s);
+
+  /// Bole gaye naam se dikha naam kitna milta hai: 0 (nahi) se 4 (poora).
+  static int nameScore(String spoken, String shown) {
+    final q = spoken.toLowerCase().trim();
+    final full = shown.toLowerCase().trim();
+    if (q.isEmpty || full.isEmpty) return 0;
+    if (full == q) return 4;
+    final words = full.split(RegExp(r'\s+'));
+    // "maa" aur "didi" jaise naam andaaze se nahi milaate
+    for (final r in _relations) {
+      if (r.contains(q)) return words.any(r.contains) ? 3 : 0;
+    }
+    if (q.split(RegExp(r'\s+')).every(words.contains)) return 3;
+    final qs = _skeleton(q);
+    if (qs.isEmpty) return 0;
+    if (_skeleton(full) == qs || words.any((w) => _skeleton(w) == qs)) return 2;
+    if (qs.length < 3) return 0;
+    final close = _dist(_skeleton(full), qs) <= 1 ||
+        words.any((w) => _dist(_skeleton(w), qs) <= 1);
+    return close ? 1 : 0;
+  }
+
   /// Contact ka number; na mile to wajah _problem me.
   static Future<String?> _lookup(String name) async {
     _problem = null;
