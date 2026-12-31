@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../models/agents.dart';
 import '../theme.dart';
@@ -33,24 +32,23 @@ class AuroraNavBar extends StatelessWidget {
       child: Pressable(
         onTap: () => onTap(i),
         minSize: 44,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            color: on ? skin.acc.withOpacity(0.14) : Colors.transparent,
-            border: Border.all(
-                color: on ? skin.acc.withOpacity(0.28) : Colors.transparent),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(_items[i].$1, size: 22, color: c),
-              const SizedBox(height: 2),
-              Text(_items[i].$2,
-                  style: inter(size: 10.5, weight: FontWeight.w600, color: c)),
-            ],
-          ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 48,
+              height: 30,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(15),
+                color: on ? skin.acc.withOpacity(0.18) : Colors.transparent,
+              ),
+              child: Icon(_items[i].$1, size: 22, color: c),
+            ),
+            const SizedBox(height: 4),
+            Text(_items[i].$2,
+                style: inter(size: 11, weight: FontWeight.w600, color: c)),
+          ],
         ),
       ),
     );
@@ -58,81 +56,66 @@ class AuroraNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final br = BorderRadius.circular(AppRadius.nav);
+    const br = BorderRadius.vertical(top: Radius.circular(28));
+    final inset = MediaQuery.of(context).padding.bottom;
     return SizedBox(
-      height: 76,
+      height: 76 + inset,
       child: Stack(
         alignment: Alignment.center,
         clipBehavior: Clip.none,
         children: [
-          DecoratedBox(
+          Container(
+            height: 76 + inset,
+            padding: EdgeInsets.only(bottom: inset),
             decoration: BoxDecoration(
+              color: const Color(0xF510142C),
               borderRadius: br,
+              border: Border.all(color: Colors.white.withOpacity(0.12)),
               boxShadow: [
                 BoxShadow(
-                    color: Colors.black.withOpacity(0.4),
-                    blurRadius: 36,
-                    offset: const Offset(0, 16)),
+                    color: Colors.black.withOpacity(0.4), blurRadius: 24),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: br,
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: Container(
-                  height: 76,
-                  decoration: BoxDecoration(
-                    borderRadius: br,
-                    gradient: LinearGradient(
-                      begin: const Alignment(-0.6, -1),
-                      end: const Alignment(0.6, 1),
-                      colors: [
-                        Colors.white.withOpacity(0.11),
-                        Colors.white.withOpacity(0.04),
-                      ],
-                    ),
-                    border: Border.all(color: Colors.white.withOpacity(0.14)),
-                  ),
-                  child: Row(
-                    children: [
-                      _item(0),
-                      _item(1),
-                      const SizedBox(width: 84),
-                      _item(2),
-                      _item(3),
-                    ],
-                  ),
-                ),
-              ),
+            child: Row(
+              children: [
+                _item(0),
+                _item(1),
+                const SizedBox(width: 84),
+                _item(2),
+                _item(3),
+              ],
             ),
           ),
-          Pressable(
-            onTap: onMic,
-            minSize: 68,
-            child: Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [skin.acc, skin.acc2],
-                ),
-                border: Border.all(
-                    color: Colors.white.withOpacity(0.25), width: 6),
-                boxShadow: [
-                  BoxShadow(
-                    color: skin.glow.withOpacity(micActive ? 0.7 : 0.45),
-                    blurRadius: micActive ? 34 : 24,
-                    spreadRadius: micActive ? 3 : 0,
+          Positioned(
+            top: -14,
+            child: Pressable(
+              onTap: onMic,
+              minSize: 68,
+              child: Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [skin.acc, skin.acc2],
                   ),
-                ],
-              ),
-              child: Icon(
-                micActive ? Icons.stop_rounded : Icons.mic_none_rounded,
-                color: AppColors.onAcc,
-                size: 30,
+                  border:
+                      Border.all(color: const Color(0xFF070A1F), width: 6),
+                  boxShadow: [
+                    BoxShadow(
+                      color: skin.glow.withOpacity(micActive ? 0.7 : 0.45),
+                      blurRadius: micActive ? 34 : 24,
+                      spreadRadius: micActive ? 3 : 0,
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  micActive ? Icons.stop_rounded : Icons.mic_none_rounded,
+                  color: AppColors.onAcc,
+                  size: 30,
+                ),
               ),
             ),
           ),
