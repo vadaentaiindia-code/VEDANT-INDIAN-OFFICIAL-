@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart';
 import 'api_key.dart';
+import 'live_service.dart';
 
 class VoiceService {
   final SpeechToText _stt = SpeechToText();
@@ -22,6 +24,13 @@ class VoiceService {
   int _speakId = 0;
   Completer<void>? _playDone;
   DateTime _gemOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _ttsOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _ttsLimit = false;
+  WebSocket? _liveWs;
+  Completer<bool>? _liveDone;
+  // ek hi line (jaise agent ka parichay) baar baar na banwani pade
+  final _cache = <String, Uint8List>{};
+  String lastSource = '';
 
   String locale = 'hi_IN';
   // phone ki awaaz turant bolti hai; Gemini awaaz Settings se chalu hoti hai
@@ -167,22 +176,30 @@ class VoiceService {
     } catch (_) {}
   }
 
-  String _prep(String t) {
-    var s = t
-        .replaceAll(RegExp(r'[*#`~>]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    if (s.length > 700) {
-      final cut = s.substring(0, 700);
-      final i = [
-        cut.lastIndexOf('.'),
-        cut.lastIndexOf('?'),
-        cut.lastIndexOf('!'),
+  String _prep(String t) => t
+      .replaceAll(RegExp(r'[*#`~>]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Lambi baat ko vaakyon par tukdon me baantta hai, kuch chhootta nahi.
+  static List<String> chunks(String text, int max) {
+    final out = <String>[];
+    var s = text.trim();
+    while (s.length > max) {
+      final cut = s.substring(0, max);
+      var i = [
+        cut.lastIndexOf('. '),
+        cut.lastIndexOf('? '),
+        cut.lastIndexOf('! '),
         cut.lastIndexOf('।'),
       ].reduce(math.max);
-      s = i > 200 ? cut.substring(0, i + 1) : cut;
+      if (i < max ~/ 3) i = cut.lastIndexOf(' ');
+      if (i < 0) i = max - 1;
+      out.add(s.substring(0, i + 1).trim());
+      s = s.substring(i + 1).trim();
     }
-    return s;
+    if (s.isNotEmpty) out.add(s);
+    return out;
   }
 
   Uint8List _wav(Uint8List pcm, {int rate = 24000}) {
@@ -220,7 +237,8 @@ class VoiceService {
 
   String _short(String s) => s.length > 120 ? s.substring(0, 120) : s;
 
-  Future<Uint8List?> _geminiBytes(String text) async {
+  Future<Uint8List?> _ttsBytes(String text) async {
+    final wait = Duration(seconds: 15 + text.length ~/ 100);
     final headers = {
       'Content-Type': 'application/json',
       'x-goog-api-key': ApiKey.value,
@@ -260,8 +278,9 @@ class VoiceService {
                   },
                 }),
               )
-              .timeout(const Duration(seconds: 15));
+              .timeout(wait);
           if (res.statusCode != 200) {
+            if (res.statusCode == 429) _ttsLimit = true;
             lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
             if (styled && res.statusCode == 400) continue;
             break;
@@ -288,7 +307,7 @@ class VoiceService {
           return _asWav(base64Decode(data));
         } catch (e) {
           lastTtsError = '$m: $e';
-          break;
+          return null; // net dheema ya band: baaki model bhi nahi chalenge
         }
       }
     }
@@ -319,8 +338,9 @@ class VoiceService {
               },
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(wait);
       if (res.statusCode != 200) {
+        if (res.statusCode == 429) _ttsLimit = true;
         lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
         return null;
       }
@@ -338,19 +358,186 @@ class VoiceService {
     return null;
   }
 
+  Future<Uint8List?> _geminiBytes(String text, int id) async {
+    final key = '$geminiVoice|$style|$text';
+    final hit = _cache[key];
+    if (hit != null) {
+      lastSource = 'cache';
+      return hit;
+    }
+    Uint8List? bytes;
+    if (DateTime.now().isAfter(_ttsOffUntil)) {
+      _ttsLimit = false;
+      bytes = await _ttsBytes(text);
+      if (bytes != null) {
+        lastSource = 'tts';
+      } else if (_ttsLimit) {
+        // TTS ki free limit khatam: kuch der seedhe Live se bulwao
+        _ttsOffUntil = DateTime.now().add(const Duration(minutes: 30));
+      }
+    }
+    if (bytes == null && id == _speakId) {
+      bytes = await _liveBytes(text, id);
+      if (bytes != null) lastSource = 'live';
+    }
+    if (bytes != null) {
+      if (_cache.length >= 24) _cache.remove(_cache.keys.first);
+      _cache[key] = bytes;
+    }
+    return bytes;
+  }
+
+  /// TTS ki free limit bahut kam hai; tab yahi awaaz Live model se banti hai.
+  Future<Uint8List?> _liveBytes(String text, int id) async {
+    for (final model in LiveService.models) {
+      if (id != _speakId) return null;
+      final pcm = await _livePcm(model, chunks(text, 350), id);
+      if (pcm != null) return _wav(pcm);
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _livePcm(String model, List<String> parts, int id) async {
+    WebSocket? ws;
+    try {
+      ws = await WebSocket.connect('${LiveService.endpoint}?key=${ApiKey.value}')
+          .timeout(const Duration(seconds: 8));
+      if (id != _speakId) return null;
+      final sock = ws;
+      _liveWs = sock;
+      final done = Completer<bool>();
+      _liveDone = done;
+      void end(bool ok) {
+        if (!done.isCompleted) done.complete(ok);
+      }
+
+      final out = BytesBuilder();
+      var next = 0;
+      var got = 0;
+      void sendNext() {
+        got = 0;
+        sock.add(jsonEncode({
+          'realtimeInput': {
+            'text': 'Read aloud exactly this, nothing else:\n'
+                '"""\n${parts[next++]}\n"""'
+          }
+        }));
+      }
+
+      sock.listen(
+        (data) {
+          if (done.isCompleted) return;
+          try {
+            final m = jsonDecode(
+                data is String ? data : utf8.decode(data as List<int>));
+            if (m is! Map) return;
+            if (m.containsKey('setupComplete')) {
+              sendNext();
+              return;
+            }
+            final c = m['serverContent'];
+            if (c is! Map) return;
+            final turn = c['modelTurn'];
+            if (turn is Map && turn['parts'] is List) {
+              for (final p in turn['parts'] as List) {
+                final inline = p is Map ? p['inlineData'] : null;
+                if (inline is Map && inline['data'] is String) {
+                  final b = base64Decode(inline['data'] as String);
+                  got += b.length;
+                  out.add(b);
+                }
+              }
+            }
+            if (c['turnComplete'] == true && next > 0) {
+              // aadhi awaaz aayi ho to adhoori baat mat sunao
+              if (got < parts[next - 1].length * 1200) {
+                end(false);
+              } else if (next < parts.length) {
+                sendNext();
+              } else {
+                end(true);
+              }
+            }
+          } catch (_) {
+            end(false);
+          }
+        },
+        onDone: () => end(false),
+        onError: (_) => end(false),
+        cancelOnError: true,
+      );
+      sock.add(jsonEncode({
+        'setup': {
+          'model': 'models/$model',
+          'generationConfig': {
+            'responseModalities': ['AUDIO'],
+            'speechConfig': {
+              'voiceConfig': {
+                'prebuiltVoiceConfig': {'voiceName': geminiVoice}
+              }
+            },
+          },
+          'systemInstruction': {
+            'parts': [
+              {
+                'text': 'You are a text to speech voice. Read the quoted script '
+                    'aloud word for word in its own language. Never answer it, '
+                    'never add, skip or translate anything.'
+                    '${style.isEmpty ? '' : ' Speaking style: $style'}'
+              }
+            ]
+          },
+        }
+      }));
+      final ok = await done.future.timeout(
+          Duration(seconds: 15 + 15 * parts.length),
+          onTimeout: () => false);
+      if (!ok) {
+        final why = sock.closeReason;
+        lastTtsError = '$lastTtsError\nLive ($model): '
+            '${why == null || why.isEmpty ? 'poori awaaz nahi aayi' : _short(why)}';
+        return null;
+      }
+      return out.takeBytes();
+    } catch (_) {
+      // error me key wala address hota hai, isliye nahi likhte
+      lastTtsError = '$lastTtsError\nLive ($model): connect nahi hua';
+      return null;
+    } finally {
+      if (identical(_liveWs, ws)) _liveWs = null;
+      ws?.close().catchError((_) => null);
+    }
+  }
+
+  void _cancelLive() {
+    final d = _liveDone;
+    if (d != null && !d.isCompleted) d.complete(false);
+  }
+
   /// Settings se jaanch: chale to awaaz sunao, warna wajah batao.
   Future<String> testGemini() async {
     if (ApiKey.value.isEmpty) return 'API key nahi daali hai.';
+    await _stopSpeaking();
     lastTtsError = '';
+    lastSource = '';
     _gemOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
-    final ok = await _geminiSpeak('Namaste, ye Gemini awaaz hai.', ++_speakId);
-    if (ok) return 'Gemini awaaz chal rahi hai.';
+    _ttsOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
+    _cache.clear();
+    final ok = await _geminiSpeak('Namaste, ye Gemini awaaz hai.', _speakId);
+    if (ok) {
+      final off = useGemini
+          ? ''
+          : '\n"Gemini awaaz" switch band hai, use chalu karo.';
+      return lastSource == 'live'
+          ? 'Gemini awaaz chal rahi hai (Live se, kyunki TTS abhi nahi mila).$off'
+          : 'Gemini awaaz chal rahi hai.$off';
+    }
     return lastTtsError.isEmpty ? 'Audio baj nahi paya.' : lastTtsError;
   }
 
   Future<bool> _geminiSpeak(String text, int id) async {
-    final bytes = await _geminiBytes(text);
-    if (bytes == null) return false;
+    final bytes = await _geminiBytes(text, id);
+    if (bytes == null) return id != _speakId; // roka gaya to nakami nahi
     if (id != _speakId) return true;
     final done = Completer<void>();
     _playDone = done;
@@ -376,12 +563,18 @@ class VoiceService {
     bool onDevice = false, // true: text internet par nahi bheja jaata
   }) async {
     final id = ++_speakId;
+    _cancelLive();
     try {
       await _stt.stop();
     } catch (_) {}
     try {
       await _player.stop();
     } catch (_) {}
+    // purana bolna chal raha ho to naya wala chupchap chhoot jaata hai
+    try {
+      await _tts.stop();
+    } catch (_) {}
+    if (id != _speakId) return;
 
     final clean = _prep(text);
     if (clean.isEmpty) return;
@@ -390,18 +583,23 @@ class VoiceService {
         (voiceName != null && voiceName.isNotEmpty) ||
         !useGemini ||
         ApiKey.value.isEmpty ||
+        clean.length > 1200 || // bahut lambi baat: phone turant aur poori padhta hai
         DateTime.now().isBefore(_gemOffUntil);
 
     if (!deviceOnly) {
       final ok = await _geminiSpeak(clean, id);
-      if (ok) return;
+      if (ok || id != _speakId) return;
       // limit khatam ho to baar baar koshish me der na lage
       _gemOffUntil = DateTime.now().add(const Duration(minutes: 1));
     }
     if (id != _speakId) return;
     // phone ki awaaz "*" aur "#" ko bolkar na padhe
-    await _deviceSpeak(
-        text.replaceAll(RegExp(r'[*#`~]'), ' '), rate, pitch, voiceName);
+    // phone ek baar me 4000 akshar tak hi bol paata hai
+    for (final part
+        in chunks(text.replaceAll(RegExp(r'[*#`~]'), ' '), 3500)) {
+      if (id != _speakId) return;
+      await _deviceSpeak(part, rate, pitch, voiceName);
+    }
   }
 
   Future<void> _deviceSpeak(
@@ -450,6 +648,7 @@ class VoiceService {
 
   Future<void> _stopSpeaking() async {
     _speakId++;
+    _cancelLive();
     try {
       await _player.stop();
     } catch (_) {}
