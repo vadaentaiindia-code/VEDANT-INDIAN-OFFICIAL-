@@ -81,6 +81,31 @@ class AgentTeam {
       ? _intros[a.id] ?? 'नमस्ते, मैं ${a.name} हूँ। बताइए।'
       : 'Hello, I am ${a.name}. How can I help?';
 
+  static final _wakeNames = _names.entries
+      .where((e) => e.key != 'vedant') // "Vedant" se agent nahi badalta
+      .expand((e) => e.value)
+      .map((n) => n.replaceAll('ज', '(?:\u095b|ज\u093c?)'))
+      .join('|');
+  static final _wake = RegExp(
+      '(?<![a-z\u0900-\u097F])(?:hey|hello|hi|ok|okay|हे|हेलो|हैलो|हाय|ओके)'
+      '[ ,]+($_wakeNames)(?![a-z\u0900-\u097F])[ ,.!?।]*',
+      caseSensitive: false);
+
+  /// "Hey Guru ..." jaisi pukaar: kaunsa agent, aur uske baad ki baat.
+  /// [anywhere] na ho to pukaar vaakya ke shuru me honi chahiye.
+  static AgentCall? wake(String text, {bool anywhere = false}) {
+    final m = _wake.firstMatch(text);
+    if (m == null) return null;
+    if (!anywhere && text.substring(0, m.start).trim().isNotEmpty) return null;
+    final name = m.group(1)!;
+    var rest = text.substring(m.end).trim();
+    // mic kabhi naam dobara likh deta hai
+    if (rest.toLowerCase().startsWith('${name.toLowerCase()} ')) {
+      rest = rest.substring(name.length).trim();
+    }
+    return AgentCall(find(name)!, hello: true, rest: rest);
+  }
+
   /// AI ko poori team ki jaankari.
   static String roster(Agent me) {
     final others = [
