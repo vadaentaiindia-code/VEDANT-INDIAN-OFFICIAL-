@@ -332,8 +332,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       _cancelled = false;
       await voice.init();
       if (await _tryCall(spoken)) return;
-      _callMeera(spoken);
-      final t = _stripStart(spoken);
+      final t = _takeName(spoken);
       if (t.isEmpty) {
         await _greet();
       } else {
@@ -412,8 +411,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     // bolna khatam hone tak rukne wali setting yahin lagti hai
     await voice.prepare();
     if (await _tryCall(heard)) return;
-    _callMeera(heard);
-    final t = _stripStart(heard);
+    final t = _takeName(heard);
     if (t.isEmpty) {
       await _greet();
     } else {
@@ -439,6 +437,17 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     return t.trim();
   }
 
+  /// "Hey Guru ..." me wahi agent saamne aaye; naam hata kar baaki baat lautao.
+  String _takeName(String t, {bool anywhere = false}) {
+    final call = AgentTeam.wake(t, anywhere: anywhere);
+    if (call != null) {
+      if (call.agent.id != chat.agent.id) chat.setAgent(call.agent);
+      return call.rest;
+    }
+    _callMeera(t);
+    return anywhere ? _strip(t) : _stripStart(t);
+  }
+
   /// "Hey Meera" bolne par Meera saamne aati hai.
   void _callMeera(String t) {
     final l = t.toLowerCase();
@@ -449,7 +458,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _hasWake(String t) {
     final l = t.toLowerCase();
-    return _wakeWords.any(l.contains);
+    return _wakeWords.any(l.contains) ||
+        AgentTeam.wake(t, anywhere: true) != null;
   }
 
   String _strip(String t) {
@@ -533,11 +543,11 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       _wakeActive = false;
       _cancelled = false;
       orb = OrbState.listening;
-      final s = _strip(t);
+      final s = AgentTeam.wake(t, anywhere: true)?.rest ?? _strip(t);
       transcript = s.isEmpty ? 'Ji, boliye...' : s;
       notifyListeners();
     } else if (orb == OrbState.listening && t.isNotEmpty) {
-      final s = _strip(t);
+      final s = AgentTeam.wake(t, anywhere: true)?.rest ?? _strip(t);
       if (s.isNotEmpty) {
         transcript = s;
         notifyListeners();
@@ -552,8 +562,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       _cancelled = false;
       if (await _tryCall(t)) return;
     }
-    _callMeera(t);
-    final rest = _strip(t);
+    final rest = _takeName(t, anywhere: true);
     _wakeActive = false;
     if (orb == OrbState.idle) {
       _cancelled = false;
