@@ -597,7 +597,7 @@ jobs:
                   return list.split(":").any { ComponentName.unflattenFromString(it) == mine }
               }
 
-              private fun readNotes(result: MethodChannel.Result) {
+              private fun readNotes(result: MethodChannel.Result, replies: Boolean = false) {
                   // lock screen par koi bhi sun sakta hai
                   if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
                       result.success(mapOf("status" to "locked"))
@@ -605,7 +605,7 @@ jobs:
                   }
                   val now = VedantNotificationService.instance
                   if (now != null) {
-                      result.success(now.read())
+                      result.success(if (replies) now.chats() else now.read())
                       return
                   }
                   if (!canReadNotes()) {
@@ -615,7 +615,14 @@ jobs:
                   // ijazat hai par service abhi judi nahi
                   NotificationListenerService.requestRebind(ComponentName(this, VedantNotificationService::class.java))
                   Handler(Looper.getMainLooper()).postDelayed(
-                      { result.success(VedantNotificationService.instance?.read() ?: mapOf("status" to "wait")) }, 1500L
+                      {
+                          val later = VedantNotificationService.instance
+                          result.success(
+                              if (later == null) mapOf("status" to "wait")
+                              else if (replies) later.chats()
+                              else later.read()
+                          )
+                      }, 1500L
                   )
               }
 
@@ -743,6 +750,19 @@ jobs:
                                   getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
                               )
                               "notifications" -> readNotes(result)
+                              "replyList" -> readNotes(result, true)
+                              "replySend" -> {
+                                  val notes = VedantNotificationService.instance
+                                  val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+                                  result.success(
+                                      if (locked) "locked"
+                                      else notes?.reply(
+                                          call.argument<String>("key") ?: "",
+                                          call.argument<String>("name") ?: "",
+                                          call.argument<String>("text") ?: ""
+                                      ) ?: "failed"
+                                  )
+                              }
                               "location" -> findLocation(call.argument<Boolean>("ask") ?: false, result)
                               "screen" -> {
                                   val service = VedantAccessibilityService.instance
@@ -911,6 +931,9 @@ jobs:
           cat >> "$F" <<'EOF'
 
           import android.app.Notification
+          import android.app.RemoteInput
+          import android.content.Intent
+          import android.os.Bundle
           import android.service.notification.NotificationListenerService
           import android.service.notification.StatusBarNotification
 
@@ -947,6 +970,64 @@ jobs:
                       .mapNotNull { line(it) }
                       .take(6)
                   return mapOf("status" to "ok", "text" to items.joinToString(". "))
+              }
+
+              // jin notification me likhkar reply karne ka button ho
+              private fun replyAction(item: StatusBarNotification): Notification.Action? =
+                  item.notification.actions?.firstOrNull { action ->
+                      action.remoteInputs?.any { it.allowFreeFormInput } == true
+                  }
+
+              private fun chatName(item: StatusBarNotification): String {
+                  val extras = item.notification.extras
+                  val name = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+                      ?: extras.getCharSequence(Notification.EXTRA_TITLE)
+                  // "Ravi (2 messages)" -> "Ravi"
+                  return (name?.toString() ?: "").replace(Regex("\\s*\\(\\d+[^)]*\\)\\s*$"), "").trim()
+              }
+
+              fun chats(): Map<String, Any> {
+                  val items = (activeNotifications ?: emptyArray())
+                      .filter {
+                          !it.isOngoing && it.packageName != packageName &&
+                              it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
+                              replyAction(it) != null && line(it) != null && chatName(it).isNotEmpty()
+                      }
+                      .sortedByDescending { it.postTime }
+                      .take(15)
+                      .map {
+                          val app = try {
+                              val info = packageManager.getApplicationInfo(it.packageName, 0)
+                              packageManager.getApplicationLabel(info).toString()
+                          } catch (e: Exception) {
+                              ""
+                          }
+                          mapOf(
+                              "key" to it.key,
+                              "name" to chatName(it),
+                              "app" to app,
+                              "group" to it.notification.extras.getBoolean("android.isGroupConversation", false)
+                          )
+                      }
+                  return mapOf("status" to "ok", "items" to items)
+              }
+
+              fun reply(key: String, name: String, text: String): String {
+                  val item = (activeNotifications ?: emptyArray()).firstOrNull { it.key == key } ?: return "gone"
+                  // "haan" bolne tak chat badal gayi ho to mat bhejo
+                  if (chatName(item) != name) return "gone"
+                  val action = replyAction(item) ?: return "gone"
+                  val inputs = action.remoteInputs ?: return "gone"
+                  return try {
+                      val data = Bundle()
+                      for (input in inputs) data.putCharSequence(input.resultKey, text)
+                      val intent = Intent()
+                      RemoteInput.addResultsToIntent(inputs, intent, data)
+                      action.actionIntent.send(this, 0, intent)
+                      "ok"
+                  } catch (e: Exception) {
+                      "failed"
+                  }
               }
 
               private fun line(item: StatusBarNotification): String? {
