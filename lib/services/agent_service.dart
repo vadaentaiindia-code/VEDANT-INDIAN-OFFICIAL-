@@ -9,6 +9,8 @@ import 'reminder_service.dart';
 import 'social_service.dart';
 import 'weather_service.dart';
 import 'reply_service.dart';
+import 'agent_team.dart';
+import '../models/agents.dart';
 import 'routine_service.dart';
 
 /// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
@@ -53,6 +55,7 @@ class AgentService {
         'Never say that you did something unless you call the tool for it. '
         'Call or message only when the user clearly asks. If a name or message is missing, ask for it. '
         'To answer a message that has arrived use reply_message; use whatsapp_message only to send a new one. '
+        'To call, bring or switch to another assistant of the team use switch_agent; to only tell about one, just answer. '
         'People say the same thing in many ways, for example "thoda neeche dikhao" means scroll down, '
         '"andhera hai" means torch on, "koi message aaya kya" means read notifications. '
         'If a tool fits, use it; never reply that a service is not available when a tool can do it. '
@@ -107,6 +110,10 @@ class AgentService {
         _tool('whatsapp_message', 'Send a WhatsApp message to a saved contact.', {
           'name': _str('Contact name as the user said it'),
           'message': _str('Only the text to send'),
+        }),
+        _tool('switch_agent',
+            'Bring another assistant of the team when the user asks to call, bring or talk to them.', {
+          'name': _str('The assistant name in English, for example Friday or Jarvis'),
         }),
         _tool('reply_message',
             'Reply to a message that just arrived (WhatsApp, SMS and other chat notifications).', {
@@ -268,6 +275,7 @@ class AgentService {
     var confirm = false;
     Map? screenCall;
     String? screenName;
+    Agent? switchTo;
 
     // label: "haan ya cancel" poochte waqt; doing: karte waqt bolne ke liye
     void add(List<_Step> list, String label, ClockCmd? cmd, [String? doing]) {
@@ -311,6 +319,10 @@ class AgentService {
               found.reply.replaceFirst(
                   RegExp(r' (karun|bhejun)\? Haan ya cancel bolo\.$'), ''),
               found);
+          break;
+        case 'switch_agent':
+          switchTo = AgentTeam.find(s('name'));
+          if (switchTo == null) problems.add('${s('name')} naam ka koi agent nahi hai.');
           break;
         case 'reply_message':
           if (s('message').isEmpty) break;
@@ -536,6 +548,18 @@ class AgentService {
       ...clock,
       if (onScreen == null) ...screen.take(1),
     ];
+    final next = switchTo;
+    if (next != null) {
+      // "haan" wale aur screen wale kaam agent badalne ke saath nahi
+      if (!confirm && onScreen == null) {
+        final rest = steps.isEmpty
+            ? null
+            : ClockCmd('Theek hai, ${steps.map((s) => s.doing).join(' aur ')}.',
+                () => _runAll(steps));
+        return SwitchCmd(next, then: rest);
+      }
+      problems.add('${next.name} ko alag se bulaiye.');
+    }
     if (onScreen != null && !confirm) {
       return ScreenCmd('${onScreen['action']}', '${onScreen['label']}',
           () => _runAll(steps));
