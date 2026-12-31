@@ -193,7 +193,7 @@ const List<Agent> kAgents = [
     rate: 0.46,
     pitch: 0.95,
     skin: AgentSkin(
-      kind: 'vision',
+      kind: 'guru',
       acc: Color(0xFFFFD166),
       acc2: Color(0xFFEF8F00),
       deep: Color(0xFF1C1405),
@@ -211,7 +211,7 @@ const List<Agent> kAgents = [
     rate: 0.5,
     pitch: 1.1,
     skin: AgentSkin(
-      kind: 'karen',
+      kind: 'arya',
       acc: Color(0xFF8C9EFF),
       acc2: Color(0xFF3D5AFE),
       deep: Color(0xFF080B24),
@@ -265,7 +265,7 @@ const List<Agent> kAgents = [
     rate: 0.55,
     pitch: 1.05,
     skin: AgentSkin(
-      kind: 'friday',
+      kind: 'deadpool',
       acc: Color(0xFFFF3B30),
       acc2: Color(0xFFB71C1C),
       deep: Color(0xFF160405),
