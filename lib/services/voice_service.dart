@@ -422,6 +422,8 @@ class VoiceService {
       }
       await _tts.setSpeechRate(rate);
       await _tts.setPitch(pitch);
+      // bolna khatam hone tak ruko, warna parichay beech me band ho jaata hai
+      await _tts.awaitSpeakCompletion(true);
       await _tts.speak(text);
     } catch (_) {}
   }
