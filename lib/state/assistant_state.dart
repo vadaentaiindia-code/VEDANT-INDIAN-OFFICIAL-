@@ -185,7 +185,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   bool _screenTask = false; // screen ka kaam: app peeche jaane par mat roko
   int _run = 0;
   bool _reasked = false;
-  bool cloudVoice = false; // Gemini awaaz: acchi, par der se
+  bool cloudVoice = true; // Gemini awaaz; key na ho to phone ki awaaz
   bool _remote = false; // baat app ke bahar (doosre app ke upar) chal rahi hai
   bool _performing = false; // apne hi hukm se doosra app khul sakta hai
   int _ear = 0;
@@ -247,7 +247,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       handsFree = p.getBool('handsFree') ?? false;
       wakeMode = p.getBool('wakeMode') ?? false;
       background = p.getBool('bgWake') ?? false;
-      cloudVoice = p.getBool('cloudVoice') ?? false;
+      cloudVoice = p.getBool('cloudVoice') ?? true;
       voice.useGemini = cloudVoice;
       notifyListeners();
       await _onResume();
@@ -868,6 +868,14 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     await _say(text);
     if (run == _run) await stop();
+  }
+
+  /// Chat screen ka "Live baat" button.
+  Future<void> goLive() async {
+    RoutineService.cancel();
+    if (orb != OrbState.idle) await stop();
+    _cancelled = false;
+    await _startLive('Live baat karo');
   }
 
   Future<void> _startLive(String heard) async {
