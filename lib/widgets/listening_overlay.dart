@@ -122,7 +122,16 @@ class _ListeningOverlayState extends State<ListeningOverlay>
                     children: [
                       Text(head, style: label(size: 10, color: a.c1, em: 0.3)),
                       const SizedBox(height: 8),
-                      ValueListenableBuilder<double>(
+                      // lambi baat kate nahi: box ke andar upar-neeche khiskao
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                            maxHeight:
+                                MediaQuery.of(context).size.height * 0.28),
+                        child: SingleChildScrollView(
+                          key: ValueKey(s),
+                          // sunte waqt naye shabd dikhte rahen
+                          reverse: s == OrbState.listening,
+                          child: ValueListenableBuilder<double>(
                         valueListenable: _t,
                         builder: (_, t, __) => Text.rich(
                           TextSpan(
@@ -142,8 +151,8 @@ class _ListeningOverlayState extends State<ListeningOverlay>
                                 ),
                             ],
                           ),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                         ),
                       ),
                     ],
