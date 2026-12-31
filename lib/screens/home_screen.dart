@@ -113,7 +113,10 @@ class HomeScreen extends StatelessWidget {
                       if (locked) {
                         showUpgradeSheet(context);
                       } else {
-                        chat.setAgent(ag);
+                        // mic nahi kholte, sirf agent saamne aakar intro de
+                        context
+                            .read<AssistantState>()
+                            .summon(ag, listen: false, log: false);
                       }
                     },
                   );
