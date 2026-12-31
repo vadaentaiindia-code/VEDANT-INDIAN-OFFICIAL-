@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../models/agents.dart';
 import '../services/api_key.dart';
 import '../services/screen_service.dart';
+import '../services/wake_service.dart';
 import '../state/assistant_state.dart';
 import '../state/chat_state.dart';
 import '../theme.dart';
@@ -218,6 +219,28 @@ class SettingsScreen extends StatelessWidget {
     ));
   }
 
+  Future<void> _wakeNames(BuildContext context) async {
+    final lines = await WakeService.names();
+    final ids = {for (final l in lines) if (l.contains('|')) l.split('|').last};
+    final yes = [
+      for (final ag in kAgents)
+        if (ids.contains(ag.id)) 'Hey ${ag.name}'
+    ];
+    final no = [
+      for (final ag in kAgents)
+        if (ag.id != 'vedant' && !ids.contains(ag.id)) ag.name
+    ];
+    final text = ids.isEmpty
+        ? 'Ye jaankari nayi build install karne ke baad milegi.'
+        : 'App band ya peeche ho, tab:\n${['Vedant', ...yes].join(', ')}'
+            '${no.isEmpty ? '' : '\n\nInhe offline model nahi pehchanta: ${no.join(', ')}. App khuli ho tab "Hey" ke saath naam lijiye.'}';
+    if (!context.mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(content: Text(text)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final chat = context.watch<ChatState>();
@@ -348,16 +371,28 @@ class SettingsScreen extends StatelessWidget {
                   av.handsFree, av.setHandsFree, a.c1),
               const SizedBox(height: 10),
               _switch(Icons.hearing_rounded, 'Wake word',
-                  'App khuli ho to "Jarvis" ya "Friday" bolke jagao',
+                  'App khuli ho to "Hey Guru" jaise kisi bhi agent ko jagao',
                   av.wakeMode, av.setWakeMode, a.c1),
               const SizedBox(height: 10),
               _switch(
                   Icons.mic_rounded,
                   'Screen band ho tab bhi suno',
-                  'Doosre app par bhi "Vedant" bolkar hukm do. Battery zyada lagegi.',
+                  'Doosre app par "Vedant" ya "Hey" + agent ka naam. Battery zyada lagegi.',
                   av.background,
                   (v) => _background(context, av, v),
                   a.c1),
+              const SizedBox(height: 10),
+              _pad(GlassCard(
+                radius: AppRadius.cardSm,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                onTap: () => _wakeNames(context),
+                child: ListTile(
+                  leading: const Icon(Icons.badge_outlined),
+                  title: Text('Kis naam se jagega?',
+                      style: sora(size: 14.5, weight: FontWeight.w600)),
+                ),
+              )),
               _sec('AWAAZ  ·  ${a.name.toUpperCase()}'),
               _pad(GlassCard(
                 radius: AppRadius.card,
