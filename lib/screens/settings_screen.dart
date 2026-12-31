@@ -391,6 +391,27 @@ class SettingsScreen extends StatelessWidget {
               _seg(const ['Hindi / Hinglish', 'English'],
                   chat.locale == 'hi_IN' ? 0 : 1, a.skin,
                   (i) => chat.setLocale(i == 0 ? 'hi_IN' : 'en_IN')),
+              _sec('GEMINI AWAAZ'),
+              _pad(GlassCard(
+                radius: AppRadius.cardSm,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                onTap: () async {
+                  final result =
+                      await context.read<AssistantState>().voice.testGemini();
+                  if (!context.mounted) return;
+                  showDialog<void>(
+                    context: context,
+                    builder: (_) =>
+                        AlertDialog(content: SelectableText(result)),
+                  );
+                },
+                child: ListTile(
+                  leading: const Icon(Icons.record_voice_over_rounded),
+                  title: Text('Awaaz test karo',
+                      style: sora(size: 14.5, weight: FontWeight.w600)),
+                ),
+              )),
               _sec('FLOATING BUBBLE'),
               _bubble(context, 'Bubble chalu karo', 'orb_on'),
               const SizedBox(height: 8),
