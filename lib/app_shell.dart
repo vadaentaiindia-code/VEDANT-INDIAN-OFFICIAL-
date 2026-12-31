@@ -72,9 +72,9 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
             Positioned(
-              left: 20,
-              right: 20,
-              bottom: 24 + mq.padding.bottom,
+              left: 0,
+              right: 0,
+              bottom: 0,
               child: IgnorePointer(
                 ignoring: kb,
                 child: AnimatedOpacity(
