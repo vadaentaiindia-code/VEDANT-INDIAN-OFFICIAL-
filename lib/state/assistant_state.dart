@@ -9,6 +9,7 @@ import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/info_service.dart';
 import '../services/live_service.dart';
+import '../services/reply_service.dart';
 import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
 import '../services/screen_service.dart';
@@ -632,7 +633,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   /// Hands-free me ek kaam ke baad agli baat bhi suno.
   Future<void> _carryOn(String done) async {
     final run = _run;
-    final l = done.toLowerCase();
+    // "..." ke andar ka bheja hua message hukm nahi hai
+    final l = done.toLowerCase().replaceAll(RegExp(r'"[^"]*"'), '');
     // gaana/video bajte waqt mic khula rakha to wahi sunai dega
     var playing = l.contains('chala raha') ||
         l.contains('laga raha') ||
@@ -732,7 +734,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   // inme "haan ya cancel" ya doosre app ki screen chahiye
   static const _notInLive = {
     'call_contact', 'whatsapp_message', 'screen_action', 'tap_button',
-    'cancel_reminder', 'delete_memory',
+    'cancel_reminder', 'delete_memory', 'reply_message',
   };
   static const _sayNotInLive =
       'Ye kaam Live me nahi hota. User se kaho pehle "live band karo" bole, '
@@ -913,6 +915,15 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (_wantsLive(t)) {
       await _startLive(t);
+      return;
+    }
+    // jawab wala message sabse pehle: usme "phir" ya "alarm" jaise shabd ho sakte hain
+    final answering = ReplyService.parse(t);
+    if (answering != null) {
+      final back = await answering.resolve();
+      if (_cancelled) return;
+      chat.addLocal(t, _style.inCharacter(back.reply));
+      await _runCommand(back);
       return;
     }
 
