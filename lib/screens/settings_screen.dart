@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/glass.dart';
 import '../widgets/orb.dart';
 import '../widgets/permissions_card.dart';
+import 'setup_screen.dart';
 import '../widgets/premium_sheet.dart';
 import 'theme_picker_screen.dart';
 import 'voice_studio_screen.dart';
@@ -315,6 +316,24 @@ class SettingsScreen extends StatelessWidget {
               )),
               _sec('PERMISSIONS'),
               PermissionsCard(color: a.c1),
+              const SizedBox(height: 10),
+              _pad(GlassCard(
+                radius: AppRadius.cardSm,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (page) => SetupScreen(
+                            all: true,
+                            onDone: () => Navigator.pop(page)))),
+                child: ListTile(
+                  leading: Icon(Icons.auto_awesome_rounded, color: a.c1),
+                  title: Text('Setup dobara dekhein',
+                      style: sora(size: 14.5, weight: FontWeight.w600)),
+                  subtitle: const Text('Ek ek permission, bolkar samjhate hue'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                ),
+              )),
               _sec('VOICE'),
               _navTile(context, Icons.graphic_eq_rounded, 'Voice Studio',
                   'Jarvis aur Friday ki awaaz chuno', const VoiceStudioScreen(),
