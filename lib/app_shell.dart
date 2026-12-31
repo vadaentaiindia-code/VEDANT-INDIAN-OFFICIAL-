@@ -7,6 +7,7 @@ import 'screens/tools_screen.dart';
 import 'state/assistant_state.dart';
 import 'state/chat_state.dart';
 import 'state/nav_state.dart';
+import 'widgets/agent_intro.dart';
 import 'widgets/aurora_nav_bar.dart';
 import 'widgets/glass.dart';
 import 'widgets/listening_overlay.dart';
@@ -95,6 +96,19 @@ class _AppShellState extends State<AppShell> {
                 child: av.orb != OrbState.idle
                     ? const ListeningOverlay(key: ValueKey('overlay'))
                     : const SizedBox.shrink(key: ValueKey('none')),
+              ),
+            ),
+            Positioned.fill(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 350),
+                child: av.intro != null
+                    ? AgentIntro(
+                        key: ValueKey('intro-${av.intro!.id}'),
+                        agent: av.intro!,
+                        line: av.introLine,
+                        onSkip: av.skipIntro,
+                      )
+                    : const SizedBox.shrink(key: ValueKey('no-intro')),
               ),
             ),
           ],
