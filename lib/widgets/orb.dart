@@ -201,6 +201,39 @@ class _OrbPainter extends CustomPainter {
         _dash(cv, 104, [0.1, 6], -h * 0.3,
             _stroke(sk.acc2.withOpacity(0.8), 2, cap: StrokeCap.round));
         break;
+      case 'guru':
+        // gyan ki phailti lehrein
+        for (var i = 0; i < 4; i++) {
+          final p = (d.sec * 0.3 + i / 4) % 1.0;
+          cv.drawCircle(Offset.zero, 92 + p * 62,
+              _stroke(sk.acc.withOpacity((1 - p) * 0.85), 3));
+        }
+        break;
+      case 'arya':
+        // gol ghere me badhte-ghatte chart bar
+        for (var i = 0; i < 40; i++) {
+          final a = i * math.pi / 20;
+          final len = 10 + 26 * (0.5 + 0.5 * math.sin(d.sec * 3 + i * 0.9));
+          final dir = Offset(math.cos(a), math.sin(a));
+          cv.drawLine(dir * 104, dir * (104 + len),
+              _stroke((i.isEven ? sk.acc : sk.acc2).withOpacity(0.85), 4));
+        }
+        break;
+      case 'deadpool':
+        // ulti disha me ghoomte nukeele ghere
+        for (var n = 0; n < 2; n++) {
+          final path = Path();
+          for (var i = 0; i < 24; i++) {
+            final a = i * math.pi / 12 + h * (n == 0 ? 1.4 : -1.0);
+            final r = i.isEven ? 134.0 + n * 14 : 106.0 + n * 8;
+            final x = math.cos(a) * r, y = math.sin(a) * r;
+            i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+          }
+          path.close();
+          cv.drawPath(path,
+              _stroke((n == 0 ? sk.acc : sk.acc2).withOpacity(0.8), 3.0 - n));
+        }
+        break;
       case 'doom':
         // lohe jaise do ashtkon aur beech me hari lakeerein
         for (final ring in [
