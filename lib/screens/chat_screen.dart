@@ -132,6 +132,15 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _mini(IconData icon, String tip, VoidCallback onTap) => IconButton(
+        tooltip: tip,
+        icon: Icon(icon, size: 16, color: AppColors.textSecondary),
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+        onPressed: onTap,
+      );
+
   Widget _roundBtn(IconData icon, VoidCallback onTap) => Pressable(
         minSize: 44,
         onTap: onTap,
@@ -310,11 +319,30 @@ class _ChatScreenState extends State<ChatScreen> {
                               Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                                child: Text(
-                                    '${m.time.hour.toString().padLeft(2, '0')}:${m.time.minute.toString().padLeft(2, '0')}',
-                                    style: inter(
-                                        size: 10.5,
-                                        color: AppColors.textSecondary)),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                        '${m.time.hour.toString().padLeft(2, '0')}:${m.time.minute.toString().padLeft(2, '0')}',
+                                        style: inter(
+                                            size: 10.5,
+                                            color: AppColors.textSecondary)),
+                                    if (!m.isUser) ...[
+                                      const SizedBox(width: 6),
+                                      _mini(Icons.copy_rounded, 'Copy', () {
+                                        Clipboard.setData(
+                                            ClipboardData(text: m.text));
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text('Copy ho gaya'),
+                                                duration:
+                                                    Duration(seconds: 1)));
+                                      }),
+                                      _mini(Icons.volume_up_rounded, 'Suno',
+                                          () => _speak(chat, m.text)),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ],
                           );
@@ -327,12 +355,20 @@ class _ChatScreenState extends State<ChatScreen> {
               icon: const Icon(Icons.stop_rounded),
               label: const Text('Rokein'),
             )
-          else if (all.isNotEmpty)
+          else
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                        avatar: Icon(Icons.graphic_eq_rounded,
+                            size: 18, color: a.c1),
+                        label: const Text('Live baat'),
+                        onPressed: av.goLive),
+                  ),
                   for (final t in const [
                     'Mausam batao',
                     'Joke sunao',
