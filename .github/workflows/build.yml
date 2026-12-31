@@ -746,6 +746,13 @@ jobs:
                                   stopService(Intent(this, VedantWakeService::class.java))
                                   result.success(null)
                               }
+                              "wakeNames" -> result.success(
+                                  try {
+                                      assets.open("wake_words.txt").bufferedReader().readLines().filter { it.isNotBlank() }
+                                  } catch (e: Exception) {
+                                      emptyList<String>()
+                                  }
+                              )
                               "wakeStopped" -> result.success(
                                   getSharedPreferences("vedant_wake", 0).getBoolean("stopped", false)
                               )
@@ -1354,7 +1361,8 @@ jobs:
 
               // baat-cheet chal rahi ho to wake word nahi sunte (apni hi awaaz se na jage)
               private var busy = false
-              private var calledMeera = false
+              private var called = "" // kis agent ko pukara
+              private var wakeFor = mapOf<String, String>()
               private var askedAgain = false
               private var lastError = 0
               private var ear: SpeechRecognizer? = null
@@ -1397,7 +1405,7 @@ jobs:
                   val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
                   val notification = builder
                       .setContentTitle("VEDANT AI sun raha hai")
-                      .setContentText("\"Vedant\" ya \"Hey Meera\" bolkar jagaiye")
+                      .setContentText("\"Vedant\" ya \"Hey\" + agent ka naam bolkar jagaiye")
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setOngoing(true)
                       .addAction(Notification.Action.Builder(0, "Band karo", stop).build())
@@ -1417,7 +1425,10 @@ jobs:
                           loaded.close()
                       } else {
                           model = loaded
-                          words = assets.open("wake_words.txt").bufferedReader().readLines().filter { it.isNotBlank() }
+                          wakeFor = assets.open("wake_words.txt").bufferedReader().readLines()
+                              .filter { it.isNotBlank() }
+                              .associate { it.substringBefore("|") to it.substringAfter("|", "") }
+                          words = wakeFor.keys.toList()
                           listen()
                       }
                   }, { _ -> stopSelf() })
@@ -1461,8 +1472,9 @@ jobs:
                   } catch (e: Exception) {
                       ""
                   }
-                  if (words.any { text.contains(it) }) {
-                      calledMeera = text.contains("मीरा")
+                  val hit = words.filter { text.contains(it) }.maxByOrNull { it.length }
+                  if (hit != null) {
+                      called = wakeFor[hit] ?: ""
                       wake()
                   }
               }
@@ -1471,7 +1483,7 @@ jobs:
               fun tapWake() {
                   dart?.invokeMethod("cancel", null)
                   handler.postDelayed({
-                      calledMeera = false
+                      called = ""
                       wake()
                   }, 400L)
               }
@@ -1482,7 +1494,7 @@ jobs:
                   val power = getSystemService(PowerManager::class.java)
                   val lock = getSystemService(KeyguardManager::class.java)
                   if (!power.isInteractive || lock.isKeyguardLocked || !SpeechRecognizer.isRecognitionAvailable(this)) {
-                      openApp()
+                      if (called.isEmpty()) openApp() else openWith("hey $called")
                       return
                   }
                   hold()
@@ -1522,8 +1534,8 @@ jobs:
                       return
                   }
                   show(text)
-                  // Meera ko bulaya tha to app ko bhi pata chale
-                  val said = if (calledMeera) "hey meera $text" else text
+                  // kisi agent ko pukara tha to app ko bhi pata chale
+                  val said = if (called.isNotEmpty()) "hey $called $text" else text
                   deliver(said)
               }
 
@@ -2022,7 +2034,7 @@ jobs:
           open(p, 'w').write(s)
           EOF
 
-      # Offline Hindi speech model (Apache 2.0), sirf "Vedant" pehchanne ke liye
+      # Offline Hindi speech model (Apache 2.0), "Vedant" aur agents ke naam pehchanne ke liye
       - name: Wake word model lao
         run: |
           M=vosk-model-small-hi-0.22
@@ -2034,11 +2046,41 @@ jobs:
           voskenv/bin/python - <<'EOF'
           from vosk import Model
           m = Model('vosk-model-small-hi-0.22')
-          ok = [p for p in ['वेदांत', 'वेदान्त', 'वेदांता', 'वेद अंत', 'हे मीरा', 'हेलो मीरा', 'ओके मीरा']
-                if all(m.vosk_model_find_word(w) >= 0 for w in p.split())]
-          print('Wake words:', ok)
-          assert ok, 'wake word model me nahi mila'
-          open('wake_words.txt', 'w', encoding='utf-8').write('\n'.join(ok) + '\n')
+          import os
+
+          def known(phrase):
+              return all(m.vosk_model_find_word(w) >= 0 for w in phrase.split())
+
+          vedant = [p for p in ['वेदांत', 'वेदान्त', 'वेदांता', 'वेद अंत'] if known(p)]
+          assert vedant, 'wake word model me nahi mila'
+          lines = [p + '|' for p in vedant]
+          # jo naam model ke shabdon me na ho, use tukdon me bhi aazmate hain
+          names = {
+              'meera': ['मीरा'],
+              'jarvis': ['जार्विस', 'जारविस', 'जर्विस', 'जार विस', 'जार विश'],
+              'friday': ['फ्राइडे', 'फ्राईडे', 'फ्रायडे', 'फ्राई डे'],
+              'vision': ['विजन', 'विज़न'],
+              'ultron': ['अल्ट्रॉन', 'अल्ट्रोन', 'अल्ट्रा ऑन'],
+              'karen': ['करेन', 'कैरन', 'कैरेन'],
+              'guru': ['गुरु', 'गुरू'],
+              'arya': ['आर्या', 'आर्य'],
+              'doom': ['डूम'],
+              'venom': ['वेनम', 'वेनोम', 'वे नम'],
+              'deadpool': ['डेडपूल', 'डेड पूल'],
+          }
+          found = []
+          for agent, spellings in names.items():
+              hits = [f'{hi} {name}|{agent}' for name in spellings
+                      for hi in ['हे', 'हेलो', 'ओके'] if known(f'{hi} {name}')]
+              lines += hits
+              if hits:
+                  found.append(agent)
+          missing = [a for a in names if a not in found]
+          note = f'Wake agents: {found}\nNahi mile: {missing}\n'
+          print(note)
+          with open(os.environ.get('GITHUB_STEP_SUMMARY', os.devnull), 'a', encoding='utf-8') as f:
+              f.write(note)
+          open('wake_words.txt', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
           EOF
           cd "$GITHUB_WORKSPACE"
           mkdir -p android/app/src/main/assets
