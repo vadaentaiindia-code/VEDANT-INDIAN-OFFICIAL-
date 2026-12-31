@@ -38,6 +38,15 @@ class WakeService {
     }
   }
 
+  /// App band ho tab bhi kin naamon se jagega ("hukm|agent" lines).
+  static Future<List<String>> names() async {
+    try {
+      return await _ch.invokeListMethod<String>('wakeNames') ?? const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// App ke bahar bole gaye hukm aur patti dabane ki khabar yahan aati hai.
   static void listenCommands(
       {required Future<void> Function(String) onCommand,
