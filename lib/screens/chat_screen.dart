@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../models/agents.dart';
 import '../models/message.dart';
 import '../state/assistant_state.dart';
 import '../state/chat_state.dart';
@@ -108,6 +109,29 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  void _pickAgent(ChatState chat) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final ag in kAgents)
+              ListTile(
+                leading: CircleAvatar(backgroundColor: ag.c1, radius: 12),
+                title: Text(ag.name),
+                subtitle: Text(ag.tagline),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  chat.setAgent(ag);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _roundBtn(IconData icon, VoidCallback onTap) => Pressable(
         minSize: 44,
         onTap: onTap,
@@ -165,10 +189,12 @@ class _ChatScreenState extends State<ChatScreen> {
                 Orb(state: av.orb, agent: a, size: 44),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
+                  child: GestureDetector(
+                    onTap: () => _pickAgent(chat),
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(a.name,
+                      Text('${a.name}  ▾',
                           style: sora(size: 17, weight: FontWeight.w700)),
                       Row(
                         children: [
@@ -188,6 +214,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ],
                   ),
+                ),
                 ),
                 _roundBtn(
                     _searching
@@ -268,16 +295,56 @@ class _ChatScreenState extends State<ChatScreen> {
                             return _TypingDots(color: a.c1);
                           }
                           final m = msgs[i];
-                          return _Bubble(
-                            text: m.text,
-                            isUser: m.isUser,
-                            c1: a.c1,
-                            c2: a.c2,
-                            onLongPress: () => _showActions(chat, m),
+                          return Column(
+                            crossAxisAlignment: m.isUser
+                                ? CrossAxisAlignment.end
+                                : CrossAxisAlignment.start,
+                            children: [
+                              _Bubble(
+                                text: m.text,
+                                isUser: m.isUser,
+                                c1: a.c1,
+                                c2: a.c2,
+                                onLongPress: () => _showActions(chat, m),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                                child: Text(
+                                    '${m.time.hour.toString().padLeft(2, '0')}:${m.time.minute.toString().padLeft(2, '0')}',
+                                    style: inter(
+                                        size: 10.5,
+                                        color: AppColors.textSecondary)),
+                              ),
+                            ],
                           );
                         },
                       )),
           ),
+          if (av.orb != OrbState.idle)
+            TextButton.icon(
+              onPressed: av.stop,
+              icon: const Icon(Icons.stop_rounded),
+              label: const Text('Rokein'),
+            )
+          else if (all.isNotEmpty)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  for (final t in const [
+                    'Mausam batao',
+                    'Joke sunao',
+                    'Aaj ka din plan karo'
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(label: Text(t), onPressed: () => _send(t)),
+                    ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: GlassCard(
@@ -321,6 +388,11 @@ class _ChatScreenState extends State<ChatScreen> {
                           isDense: true,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Bolkar kahein',
+                      icon: const Icon(Icons.mic_none_rounded),
+                      onPressed: av.toggleMic,
                     ),
                     Pressable(
                       minSize: 44,
