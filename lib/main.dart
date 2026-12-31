@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'app_shell.dart';
+import 'screens/setup_screen.dart';
 import 'services/api_key.dart';
 import 'state/assistant_state.dart';
 import 'state/chat_state.dart';
@@ -51,6 +51,6 @@ class JarvisApp extends StatelessWidget {
         title: 'Jarvis',
         debugShowCheckedModeBanner: false,
         theme: darkTheme(),
-        home: const AppShell(),
+        home: const StartGate(),
       );
 }
