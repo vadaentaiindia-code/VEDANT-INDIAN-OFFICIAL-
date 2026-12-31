@@ -260,7 +260,7 @@ class VoiceService {
                   },
                 }),
               )
-              .timeout(const Duration(seconds: 8));
+              .timeout(const Duration(seconds: 15));
           if (res.statusCode != 200) {
             lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
             if (styled && res.statusCode == 400) continue;
@@ -319,7 +319,7 @@ class VoiceService {
               },
             }),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) {
         lastTtsError = '$m: ${res.statusCode} ${_short(res.body)}';
         return null;
@@ -336,6 +336,16 @@ class VoiceService {
       lastTtsError = 'gemini-3.1-flash-tts-preview: $e';
     }
     return null;
+  }
+
+  /// Settings se jaanch: chale to awaaz sunao, warna wajah batao.
+  Future<String> testGemini() async {
+    if (ApiKey.value.isEmpty) return 'API key nahi daali hai.';
+    lastTtsError = '';
+    _gemOffUntil = DateTime.fromMillisecondsSinceEpoch(0);
+    final ok = await _geminiSpeak('Namaste, ye Gemini awaaz hai.', ++_speakId);
+    if (ok) return 'Gemini awaaz chal rahi hai.';
+    return lastTtsError.isEmpty ? 'Audio baj nahi paya.' : lastTtsError;
   }
 
   Future<bool> _geminiSpeak(String text, int id) async {
@@ -386,7 +396,7 @@ class VoiceService {
       final ok = await _geminiSpeak(clean, id);
       if (ok) return;
       // limit khatam ho to baar baar koshish me der na lage
-      _gemOffUntil = DateTime.now().add(const Duration(minutes: 5));
+      _gemOffUntil = DateTime.now().add(const Duration(minutes: 1));
     }
     if (id != _speakId) return;
     // phone ki awaaz "*" aur "#" ko bolkar na padhe
