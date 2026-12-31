@@ -91,7 +91,9 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     if (run != _run || _cancelled) return;
     if (intro != null) {
       // animation poora dikhe, chahe awaaz jaldi khatam ho jaaye
-      final left = 2800 - clock.elapsedMilliseconds;
+      // poori line type hone aur padhne ka waqt do
+      final typing = 800 + line.length * 32 + 1500;
+      final left = (typing > 2800 ? typing : 2800) - clock.elapsedMilliseconds;
       if (left > 0) await Future.delayed(Duration(milliseconds: left));
       if (run != _run || _cancelled) return;
       intro = null;
