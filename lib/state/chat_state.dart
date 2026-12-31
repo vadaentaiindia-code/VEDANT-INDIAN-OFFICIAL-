@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/message.dart';
 import '../services/agent_service.dart';
+import '../services/agent_team.dart';
 import '../services/clock_service.dart';
 import '../services/error_text.dart';
 import '../services/gemini_service.dart';
@@ -197,7 +198,8 @@ class ChatState extends ChangeNotifier {
     final mem = memories.isEmpty
         ? ''
         : '\nKnown facts about the user: ${memories.join('; ')}.';
-    return '${agent.prompt}\n${identity(agent)}\n${lens[replyStyle]}\n'
+    return '${agent.prompt}\n${identity(agent)}\n${AgentTeam.roster(agent)}\n'
+        '${lens[replyStyle]}\n'
         'Reply in the same language the user used (Hindi, English or Hinglish).\n'
         '${SpeakingStyle.of(agent.id).promptRules}$mem';
   }
@@ -258,6 +260,19 @@ class ChatState extends ChangeNotifier {
         if (answer) await _runAction(waiting);
         return;
       }
+    }
+
+    final call = AgentTeam.match(t);
+    if (call != null && !(call.hello && call.agent.id == agent.id)) {
+      final show = AgentTeam.onSwitch;
+      if (show != null) {
+        await show(call.agent, t);
+      } else {
+        setAgent(call.agent);
+        addLocal(t, AgentTeam.intro(call.agent, hindi: locale == 'hi_IN'));
+      }
+      if (call.rest.isNotEmpty) await sendTyped(call.rest);
+      return;
     }
 
     final info = await InfoService.command(t, memories: memories);
