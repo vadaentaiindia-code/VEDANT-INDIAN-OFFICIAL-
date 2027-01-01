@@ -1,4 +1,3 @@
-
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/services.dart';
 
@@ -123,7 +122,8 @@ class AgentLoop {
       case 'private':
         return 'Bank, payment aur permission wali screen par main kaam nahi karta.';
       case 'off':
-        return 'Accessibility band ho gayi, isliye kaam ruk gaya.';
+        return 'Accessibility se sampark toot gaya, isliye kaam ruk gaya. Dobara boliye; '
+            'baar baar ho to Accessibility band karke phir chalu kijiye.';
     }
     return 'Screen nahi padh paaya. $steps kadam ke baad ruk gaya.';
   }
@@ -148,10 +148,17 @@ class AgentLoop {
     }
     if (started['status'] != 'ok') return 'Agent mode chalu nahi ho paya.';
 
+    // "ROKO" patti na ban paye to aakhir me wajah batao
+    final bar = '${started['bar'] ?? ''}';
+    String end(String say) =>
+        bar.isEmpty ? say : '$say (ROKO patti nahi ban payi: $bar)';
+
     final done = <String>[];
     final seen = <String, int>{};
     try {
       var waits = 0;
+      var lost = 0; // service se sampark toota ho to thoda ruko
+      var gone = false;
       var step = 0;
       while (step < maxSteps) {
         await Future.delayed(pause);
@@ -159,6 +166,17 @@ class AgentLoop {
 
         var look = await _phone('look');
         var status = look['status'];
+        // phone service ko kabhi kabhi dobara jodta hai: turant haar mat maano
+        if (status == 'off' && lost < 10) {
+          lost++;
+          gone = true;
+          continue;
+        }
+        if (status != 'off' && gone) {
+          gone = false;
+          await _phone('start');
+          continue;
+        }
         // VEDANT abhi peeche nahi gaya, ya nayi screen aa rahi hai
         if ((status == 'wait' || (status == 'self' && done.isEmpty)) &&
             waits < 4) {
@@ -205,7 +223,7 @@ class AgentLoop {
             : int.tryParse(s('id')) ?? -1;
 
         if (name == 'done') {
-          return s('summary').isEmpty ? 'Kaam ho gaya.' : s('summary');
+          return end(s('summary').isEmpty ? 'Kaam ho gaya.' : s('summary'));
         }
         if (name == 'give_up') {
           return s('reason').isEmpty
