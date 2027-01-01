@@ -981,6 +981,12 @@ jobs:
                                       ) ?: "failed"
                                   )
                               }
+                              "voice" -> VedantVoice.handle(
+                                  this,
+                                  call.argument<String>("action") ?: "",
+                                  call.argument<Double>("value") ?: 0.0,
+                                  result
+                              )
                               "location" -> findLocation(call.argument<Boolean>("ask") ?: false, result)
                               "agent" -> {
                                   val service = VedantAccessibilityService.instance
@@ -1531,6 +1537,8 @@ jobs:
           echo "$PKGLINE" > "$DIR/VedantWakeService.kt"
           cat >> "$DIR/VedantWakeService.kt" <<'EOF'
 
+          import android.Manifest
+          import android.app.Activity
           import android.app.KeyguardManager
           import android.app.Notification
           import android.app.NotificationChannel
@@ -1539,11 +1547,15 @@ jobs:
           import android.app.Service
           import android.content.Intent
           import android.content.Context
+          import android.content.pm.PackageManager
           import android.content.pm.ServiceInfo
           import android.graphics.Color
           import android.graphics.PixelFormat
           import android.graphics.drawable.GradientDrawable
+          import android.media.AudioFormat
           import android.media.AudioManager
+          import android.media.AudioRecord
+          import android.media.MediaRecorder
           import android.media.ToneGenerator
           import android.os.Build
           import android.os.Bundle
@@ -1564,6 +1576,7 @@ jobs:
           import org.json.JSONObject
           import org.vosk.Model
           import org.vosk.Recognizer
+          import org.vosk.SpeakerModel
           import org.vosk.android.RecognitionListener
           import org.vosk.android.SpeechService
           import org.vosk.android.StorageService
@@ -1604,6 +1617,197 @@ jobs:
               }
           }
 
+          // malik ki awaaz: wake word sirf pehchani hui awaaz par
+          object VedantVoice {
+              private const val RATE = 16000
+              private const val SECONDS = 5
+              private var spk: SpeakerModel? = null
+              private var hindi: Model? = null
+              private var recording = false
+
+              private fun prefs(c: Context) = c.getSharedPreferences("vedant_voice", 0)
+
+              private fun numbers(a: JSONArray) = DoubleArray(a.length()) { a.getDouble(it) }
+
+              private fun samples(c: Context): List<DoubleArray> = try {
+                  val all = JSONArray(prefs(c).getString("samples", "[]"))
+                  (0 until all.length()).map { numbers(all.getJSONArray(it)) }
+              } catch (e: Exception) {
+                  listOf()
+              }
+
+              private fun add(c: Context, v: DoubleArray) {
+                  val all = JSONArray()
+                  for (one in samples(c) + listOf(v)) {
+                      val row = JSONArray()
+                      for (x in one) row.put(x)
+                      all.put(row)
+                  }
+                  prefs(c).edit().putString("samples", all.toString()).apply()
+              }
+
+              fun on(c: Context): Boolean = prefs(c).getBoolean("on", false) && samples(c).size >= 3
+
+              fun limit(c: Context): Double = prefs(c).getFloat("limit", 0.6f).toDouble()
+
+              @Synchronized
+              fun speaker(c: Context): SpeakerModel? {
+                  if (spk == null) {
+                      spk = try {
+                          // "spk" alag folder: Hindi model wale folder me rakhne se wo mit jata
+                          SpeakerModel(StorageService.sync(c, "model-spk", "spk"))
+                      } catch (e: Exception) {
+                          null
+                      }
+                  }
+                  return spk
+              }
+
+              private fun gap(a: DoubleArray, b: DoubleArray): Double {
+                  var dot = 0.0
+                  var x = 0.0
+                  var y = 0.0
+                  for (i in 0 until minOf(a.size, b.size)) {
+                      dot += a[i] * b[i]
+                      x += a[i] * a[i]
+                      y += b[i] * b[i]
+                  }
+                  return if (x == 0.0 || y == 0.0) 2.0 else 1.0 - dot / Math.sqrt(x * y)
+              }
+
+              // do sabse milte namoono se ausat farq (0 = bilkul wahi awaaz)
+              fun distance(c: Context, v: DoubleArray): Double {
+                  val near = samples(c).map { gap(it, v) }.sorted().take(2)
+                  return if (near.isEmpty()) 2.0 else near.sum() / near.size
+              }
+
+              // Vosk ke jawab se awaaz ka vector aur kitni der bola; bahut chhota ho to null
+              fun vector(json: String): Pair<DoubleArray, Int>? = try {
+                  val o = JSONObject(json)
+                  val v = o.optJSONArray("spk")
+                  if (v == null) null else Pair(numbers(v), o.optInt("spk_frames"))
+              } catch (e: Exception) {
+                  null
+              }
+
+              private fun load(c: Context): Model {
+                  speaker(c) ?: throw IllegalStateException("awaaz wala model nahi khula")
+                  return hindi ?: Model(StorageService.sync(c, "model-hi", "model")).also { hindi = it }
+              }
+
+              private fun record(c: Context): Pair<DoubleArray, Int>? {
+                  val model = load(c)
+                  val audio = ShortArray(RATE * SECONDS)
+                  val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                  val mic = AudioRecord(
+                      MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+                      AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, RATE * 2)
+                  )
+                  var got = 0
+                  try {
+                      mic.startRecording()
+                      while (got < audio.size) {
+                          val n = mic.read(audio, got, minOf(1600, audio.size - got))
+                          if (n <= 0) break
+                          got += n
+                      }
+                  } finally {
+                      mic.release()
+                  }
+                  val r = Recognizer(model, RATE.toFloat(), speaker(c))
+                  var sum = DoubleArray(0)
+                  var frames = 0
+                  fun keep(json: String) {
+                      val v = vector(json) ?: return
+                      if (sum.isEmpty()) sum = DoubleArray(v.first.size)
+                      for (i in sum.indices) sum[i] += v.first[i] * v.second
+                      frames += v.second
+                  }
+                  try {
+                      var at = 0
+                      while (at < got) {
+                          val part = audio.copyOfRange(at, minOf(at + 4000, got))
+                          if (r.acceptWaveForm(part, part.size)) keep(r.result)
+                          at += part.size
+                      }
+                      keep(r.finalResult)
+                  } finally {
+                      r.close()
+                  }
+                  return if (frames == 0) null else Pair(DoubleArray(sum.size) { sum[it] / frames }, frames)
+              }
+
+              fun handle(c: Activity, action: String, value: Double, result: MethodChannel.Result) {
+                  val app = c.applicationContext
+                  fun info(): Map<String, Any> = mapOf(
+                      "status" to "ok",
+                      "count" to samples(app).size,
+                      "on" to prefs(app).getBoolean("on", false),
+                      "limit" to limit(app)
+                  )
+                  when (action) {
+                      "info" -> result.success(info())
+                      "on" -> {
+                          prefs(app).edit().putBoolean("on", value > 0).apply()
+                          result.success(info())
+                      }
+                      "limit" -> {
+                          prefs(app).edit().putFloat("limit", value.toFloat()).apply()
+                          result.success(info())
+                      }
+                      "clear" -> {
+                          prefs(app).edit().remove("samples").putBoolean("on", false).apply()
+                          result.success(info())
+                      }
+                      "release" -> {
+                          if (!recording) {
+                              hindi?.close()
+                              hindi = null
+                          }
+                          result.success(info())
+                      }
+                      "prepare", "enroll", "test" -> {
+                          if (c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                              c.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71)
+                              result.success(mapOf("status" to "mic"))
+                              return
+                          }
+                          if (recording) {
+                              result.success(mapOf("status" to "busy"))
+                              return
+                          }
+                          recording = true
+                          Thread {
+                              val out: Map<String, Any> = try {
+                                  if (action == "prepare") {
+                                      load(app)
+                                      info()
+                                  } else {
+                                      val v = record(app)
+                                      // namoone ke liye zyada der ki awaaz chahiye
+                                      if (v == null || (action == "enroll" && v.second < 120)) {
+                                          mapOf("status" to "short")
+                                      } else if (action == "enroll") {
+                                          add(app, v.first)
+                                          info()
+                                      } else {
+                                          info() + mapOf("distance" to distance(app, v.first))
+                                      }
+                                  }
+                              } catch (e: Throwable) {
+                                  mapOf("status" to "fail", "error" to (e.message ?: e.javaClass.simpleName))
+                              }
+                              Handler(Looper.getMainLooper()).post {
+                                  recording = false
+                                  result.success(out)
+                              }
+                          }.start()
+                      }
+                      else -> result.success(mapOf("status" to "fail"))
+                  }
+              }
+          }
+
           class VedantWakeService : Service(), RecognitionListener {
               companion object {
                   var instance: VedantWakeService? = null
@@ -1617,6 +1821,7 @@ jobs:
                   var language = "hi-IN"
                   private const val CHANNEL = "vedant_wake"
                   private const val STOP = "vedant.STOP_WAKE"
+                  private const val READY = "\"Vedant\" ya \"Hey\" + agent ka naam bolkar jagaiye"
               }
 
               private val handler = Handler(Looper.getMainLooper())
@@ -1669,23 +1874,31 @@ jobs:
                           NotificationChannel(CHANNEL, "Wake word", NotificationManager.IMPORTANCE_LOW)
                       )
                   }
-                  val stop = PendingIntent.getService(
-                      this, 0, Intent(this, VedantWakeService::class.java).setAction(STOP),
-                      PendingIntent.FLAG_IMMUTABLE
-                  )
-                  val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-                  val notification = builder
-                      .setContentTitle("VEDANT AI sun raha hai")
-                      .setContentText("\"Vedant\" ya \"Hey\" + agent ka naam bolkar jagaiye")
-                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                      .setOngoing(true)
-                      .addAction(Notification.Action.Builder(0, "Band karo", stop).build())
-                      .build()
+                  val notification = notice(READY)
                   if (Build.VERSION.SDK_INT >= 30) {
                       startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                   } else {
                       startForeground(41, notification)
                   }
+              }
+
+              private fun note(text: String) {
+                  getSystemService(NotificationManager::class.java).notify(41, notice(text))
+              }
+
+              private fun notice(text: String): Notification {
+                  val stop = PendingIntent.getService(
+                      this, 0, Intent(this, VedantWakeService::class.java).setAction(STOP),
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+                  return builder
+                      .setContentTitle("VEDANT AI sun raha hai")
+                      .setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setOngoing(true)
+                      .addAction(Notification.Action.Builder(0, "Band karo", stop).build())
+                      .build()
               }
 
               private fun loadModel() {
@@ -1718,6 +1931,7 @@ jobs:
                       val grammar = JSONArray(words + "[unk]").toString()
                       val r = Recognizer(m, 16000.0f, grammar)
                       r.setWords(true) // har shabd ka bharosa
+                      if (VedantVoice.on(this)) VedantVoice.speaker(this)?.let { r.setSpeakerModel(it) }
                       val s = SpeechService(r, 16000.0f)
                       recognizer = r
                       speech = s
@@ -1746,12 +1960,32 @@ jobs:
                   }
                   val hit = words.filter { text.contains(it) }.maxByOrNull { it.length }
                   if (hit == null) return
+                  // awaaz ki pehchan vakya poora hone par hi milti hai
+                  val guard = VedantVoice.on(this)
+                  if (guard && key != "text") return
                   // gaana baj raha ho to uske bol se na jage: adhoora andaza chhodo,
                   // aur pukaar ka har shabd pakka ho tabhi maano
                   if (getSystemService(AudioManager::class.java).isMusicActive &&
                       (key != "text" || !sure(json, hit))) return
+                  if (guard && !myVoice(json)) return
                   called = wakeFor[hit] ?: ""
                   wake()
+              }
+
+              private fun myVoice(json: String): Boolean {
+                  if (VedantVoice.speaker(this) == null) {
+                      note("Awaaz pehchan chalu nahi ho payi. Settings me ise band kar sakte hain.")
+                      return false
+                  }
+                  val v = VedantVoice.vector(json)
+                  if (v == null) {
+                      note("Pehchanne ke liye thoda lamba boliye: \"Hey Vedant\"")
+                      return false
+                  }
+                  val d = VedantVoice.distance(this, v.first)
+                  val mine = d <= VedantVoice.limit(this)
+                  note(if (mine) READY else "Anjaan awaaz par nahi jaga (farq %.2f)".format(d))
+                  return mine
               }
 
               private fun sure(json: String, phrase: String): Boolean = try {
@@ -2378,6 +2612,20 @@ jobs:
           cp -r "$RUNNER_TEMP/$M" android/app/src/main/assets/model-hi
           echo "$M" > android/app/src/main/assets/model-hi/uuid
           cp "$RUNNER_TEMP/wake_words.txt" android/app/src/main/assets/
+
+      # Offline speaker model (Apache 2.0, ~13 MB), malik ki awaaz pehchanne ke liye
+      - name: Awaaz pehchan model lao
+        run: |
+          S=vosk-model-spk-0.4
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o "$S.zip" "https://alphacephei.com/vosk/models/$S.zip"
+          mkdir spkmodel
+          unzip -q "$S.zip" -d spkmodel
+          D=$(dirname "$(find spkmodel -name final.ext.raw | head -1)")
+          test -f "$D/final.ext.raw" && test -f "$D/mean.vec" && test -f "$D/transform.mat" && test -f "$D/mfcc.conf"
+          mkdir -p "$GITHUB_WORKSPACE/android/app/src/main/assets"
+          cp -r "$D" "$GITHUB_WORKSPACE/android/app/src/main/assets/model-spk"
+          echo "$S" > "$GITHUB_WORKSPACE/android/app/src/main/assets/model-spk/uuid"
 
       - name: Impeller band karo (black screen fix)
         run: |
