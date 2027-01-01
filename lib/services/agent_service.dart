@@ -12,6 +12,7 @@ import 'reply_service.dart';
 import 'agent_team.dart';
 import '../models/agents.dart';
 import 'routine_service.dart';
+import 'agent_loop.dart';
 
 /// Doosre app ki screen wala kaam; ise AssistantState chalata hai.
 class ScreenCmd extends ClockCmd {
@@ -60,6 +61,8 @@ class AgentService {
         '"andhera hai" means torch on, "koi message aaya kya" means read notifications. '
         'If a tool fits, use it; never reply that a service is not available when a tool can do it. '
         'If you are unsure which action is meant, ask one short question instead of guessing. '
+        'For a job inside apps that needs several taps, typing or looking at the screen, call do_task once with the whole job, '
+        'and call no other tool with it. Use the direct tools whenever one of them does the job. '
         'For questions and chat, just answer without tools.';
   }
 
@@ -105,6 +108,12 @@ class AgentService {
   };
 
   static List<Map<String, dynamic>> get tools => [
+        _tool(
+            'do_task',
+            'Do a multi-step job inside phone apps by looking at the screen and tapping and typing step by step, '
+                'for example search something inside an app, open it and like it, or find a setting and change it. '
+                'Not for a single action that another tool does.',
+            {'goal': _str('The whole job with all details, in the words of the user')}),
         _tool('call_contact', 'Phone call to a saved contact.',
             {'name': _str('Contact name as the user said it')}),
         _tool('whatsapp_message', 'Send a WhatsApp message to a saved contact.', {
@@ -266,6 +275,14 @@ class AgentService {
       {List<String> memories = const [],
       void Function(String)? remember,
       void Function(String)? forget}) async {
+    // kai kadam wala kaam: poora agent loop ko do
+    for (final c in calls) {
+      if (c['name'] != 'do_task') continue;
+      final a = c['args'] is Map ? c['args'] as Map : const {};
+      final goal = (a['goal'] ?? '').toString().trim();
+      if (goal.isNotEmpty) return TaskCmd(goal);
+    }
+
     // pehle chupchaap wale kaam, fir alarm/timer, aakhir me ek screen badalne wala
     final quiet = <_Step>[];
     final clock = <_Step>[];
