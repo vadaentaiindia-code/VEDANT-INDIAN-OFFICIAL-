@@ -1,3 +1,4 @@
+
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/services.dart';
 
@@ -32,7 +33,7 @@ class AgentLoop {
   static Duration pause = const Duration(milliseconds: 1300);
 
   static final _direct = RegExp(
-      r'^\s*(?:agent\s*mode|(?:एजेंट|एजेन्ट|अजेंट)\s*(?:मोड|मोड़))(?:\s+(?:me|mein|में|se|से))?[\s:,.-]+(.+)$',
+      r'^\s*(?:agent\s*(?:mode|mood|mod)|(?:एजेंट|एजेन्ट|अजेंट)\s*(?:मोड|मोड़|मूड|मूड़|मॉड))(?:\s+(?:me|mein|में|se|से))?[\s:,.-]+(.+)$',
       caseSensitive: false,
       dotAll: true);
 
