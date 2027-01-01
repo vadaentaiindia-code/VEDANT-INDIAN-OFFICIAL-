@@ -393,7 +393,7 @@ jobs:
               private var items = listOf<AccessibilityNodeInfo>()
               private var agentBar: android.view.View? = null
               private var agentStop = false
-              private var normalEvents = 0
+              private var barError = ""
 
               // ye button agent kabhi khud nahi dabata
               private val agentRisky = Regex(
@@ -404,13 +404,11 @@ jobs:
                   if (action == "start") {
                       agentStop = false
                       items = listOf()
-                      watch(true)
                       showBar()
-                      return mapOf("status" to "ok")
+                      return mapOf("status" to "ok", "bar" to barError)
                   }
                   if (action == "end") {
                       items = listOf()
-                      watch(false)
                       hideBar()
                       return mapOf("status" to "ok")
                   }
@@ -429,6 +427,10 @@ jobs:
                           mapOf("status" to "fail")
                       }
                   }
+                  // purani (cache wali) screen na mile
+                  if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
+                  // service dobara judi ho to patti wapas lagao
+                  if (action == "look" && agentBar == null) showBar()
                   val root = rootInActiveWindow ?: return mapOf("status" to "wait")
                   val pkg = root.packageName?.toString() ?: ""
                   if (pkg.isEmpty()) return mapOf("status" to "wait")
@@ -445,19 +447,6 @@ jobs:
                       "down", "up" -> status(swipe(action == "down"))
                       else -> mapOf("status" to "fail")
                   }
-              }
-
-              // agent ke waqt screen ke har badlaav ki khabar lo, warna purani list milti hai
-              private fun watch(on: Boolean) {
-                  val info = serviceInfo ?: return
-                  if (on) {
-                      if (normalEvents == 0) normalEvents = info.eventTypes
-                      info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK
-                  } else {
-                      if (normalEvents == 0) return
-                      info.eventTypes = normalEvents
-                  }
-                  serviceInfo = info
               }
 
               private fun textOf(node: AccessibilityNodeInfo): String =
@@ -594,7 +583,9 @@ jobs:
                   try {
                       (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).addView(view, params)
                       agentBar = view
+                      barError = ""
                   } catch (e: Exception) {
+                      barError = e.javaClass.simpleName + " " + (e.message ?: "")
                   }
               }
 
@@ -1139,7 +1130,7 @@ jobs:
           cat > android/app/src/main/res/xml/vedant_accessibility_config.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeViewTextChanged"
               android:accessibilityFeedbackType="feedbackGeneric"
               android:accessibilityFlags="flagReportViewIds"
               android:canRetrieveWindowContent="true"
