@@ -229,6 +229,7 @@ jobs:
 
               override fun onUnbind(intent: Intent?): Boolean {
                   hideOrb()
+                  hideBar()
                   instance = null
                   return super.onUnbind(intent)
               }
@@ -386,6 +387,224 @@ jobs:
                   } catch (e: Exception) {
                   }
                   return false
+              }
+
+              // ---- agent mode: screen ki list do, number se kaam karo ----
+              private var items = listOf<AccessibilityNodeInfo>()
+              private var agentBar: android.view.View? = null
+              private var agentStop = false
+              private var normalEvents = 0
+
+              // ye button agent kabhi khud nahi dabata
+              private val agentRisky = Regex(
+                  "\\b(pay|buy|order|purchase|checkout|delete|remove|uninstall|confirm|send|post|publish|call|install|allow|transfer|submit|reset|erase|format|block|report|logout|sign out|log out|disable|force stop)\\b|खरीद|भुगतान|भेज|हटाएं|हटाएँ|हटा दें|मिटा|अनुमति|इंस्टॉल|कॉल"
+              )
+
+              fun agent(action: String, index: Int, text: String): Map<String, String> {
+                  if (action == "start") {
+                      agentStop = false
+                      items = listOf()
+                      watch(true)
+                      showBar()
+                      return mapOf("status" to "ok")
+                  }
+                  if (action == "end") {
+                      items = listOf()
+                      watch(false)
+                      hideBar()
+                      return mapOf("status" to "ok")
+                  }
+                  if (agentStop) return mapOf("status" to "stopped")
+                  if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
+                      return mapOf("status" to "locked")
+                  }
+                  if (action == "home") return status(performGlobalAction(GLOBAL_ACTION_HOME))
+                  if (action == "open") {
+                      if (isPrivate(text)) return mapOf("status" to "private")
+                      val launch = packageManager.getLaunchIntentForPackage(text) ?: return mapOf("status" to "notfound")
+                      return try {
+                          startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          mapOf("status" to "ok")
+                      } catch (e: Exception) {
+                          mapOf("status" to "fail")
+                      }
+                  }
+                  val root = rootInActiveWindow ?: return mapOf("status" to "wait")
+                  val pkg = root.packageName?.toString() ?: ""
+                  if (pkg.isEmpty()) return mapOf("status" to "wait")
+                  if (pkg == packageName) return mapOf("status" to "self")
+                  if (action == "back") return status(performGlobalAction(GLOBAL_ACTION_BACK))
+                  if (isPrivate(pkg) || pkg.contains("packageinstaller") || pkg.contains("permissioncontroller")) {
+                      return mapOf("status" to "private")
+                  }
+                  return when (action) {
+                      "look" -> look(root, pkg)
+                      "tap" -> agentTap(index)
+                      "type" -> agentType(index, text)
+                      "enter" -> agentEnter(root, pkg)
+                      "down", "up" -> status(swipe(action == "down"))
+                      else -> mapOf("status" to "fail")
+                  }
+              }
+
+              // agent ke waqt screen ke har badlaav ki khabar lo, warna purani list milti hai
+              private fun watch(on: Boolean) {
+                  val info = serviceInfo ?: return
+                  if (on) {
+                      if (normalEvents == 0) normalEvents = info.eventTypes
+                      info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK
+                  } else {
+                      if (normalEvents == 0) return
+                      info.eventTypes = normalEvents
+                  }
+                  serviceInfo = info
+              }
+
+              private fun textOf(node: AccessibilityNodeInfo): String =
+                  (node.text ?: node.contentDescription)?.toString()?.replace('\n', ' ')?.trim() ?: ""
+
+              // button ke andar likhe shabd (uske andar ke doosre button chhodkar)
+              private fun inner(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
+                  if (depth > 6) return
+                  for (i in 0 until node.childCount) {
+                      val child = node.getChild(i) ?: continue
+                      if (child.isPassword || child.isClickable || child.isEditable) continue
+                      val text = textOf(child)
+                      if (text.isNotEmpty() && out.size < 4) out.add(text)
+                      inner(child, out, depth + 1)
+                  }
+              }
+
+              private fun look(root: AccessibilityNodeInfo, pkg: String): Map<String, String> {
+                  val found = mutableListOf<AccessibilityNodeInfo>()
+                  val lines = mutableListOf<String>()
+                  fun walk(node: AccessibilityNodeInfo?, depth: Int, covered: Boolean) {
+                      if (node == null || depth > 40 || found.size >= 80 || node.isPassword) return
+                      val acts = node.isClickable || node.isEditable
+                      var label = textOf(node)
+                      var borrowed = false
+                      if (acts && label.isEmpty()) {
+                          val parts = mutableListOf<String>()
+                          inner(node, parts, 0)
+                          label = parts.joinToString(", ")
+                          borrowed = label.isNotEmpty()
+                      }
+                      if (node.isVisibleToUser && (acts || (label.isNotEmpty() && !covered))) {
+                          val id = node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ') ?: ""
+                          val kind = if (node.isEditable) "input" else if (node.isClickable) "button" else "text"
+                          var line = "${found.size}. $kind \"${label.take(80)}\""
+                          if (label.isEmpty() && id.isNotEmpty()) line += " ($id)"
+                          if (node.isCheckable) line += if (node.isChecked) " [on]" else " [off]"
+                          found.add(node)
+                          lines.add(line)
+                      }
+                      val hide = if (acts) borrowed else covered
+                      for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1, hide)
+                  }
+                  walk(root, 0, false)
+                  items = found
+                  val app = try {
+                      packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                  } catch (e: Exception) {
+                      pkg
+                  }
+                  return mapOf("status" to "ok", "app" to app, "screen" to lines.joinToString("\n"))
+              }
+
+              private fun shortId(node: AccessibilityNodeInfo): String =
+                  node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ') ?: ""
+
+              private fun agentTap(index: Int): Map<String, String> {
+                  val node = items.getOrNull(index) ?: return mapOf("status" to "notfound")
+                  if (!node.refresh()) return mapOf("status" to "gone")
+                  // dabne wale button ka naam abhi dobara jaancho
+                  val now = mutableListOf(textOf(node), shortId(node))
+                  val inside = mutableListOf<String>()
+                  inner(node, inside, 0)
+                  now.addAll(inside)
+                  var target: AccessibilityNodeInfo? = node
+                  var up = 0
+                  while (target != null && !target.isClickable && up < 3) {
+                      target = target.parent
+                      up++
+                  }
+                  if (target != null) {
+                      now.add(textOf(target))
+                      now.add(shortId(target))
+                  }
+                  // lambe vakya (chat, video ka naam) button nahi hote
+                  if (now.any { it.length <= 40 && agentRisky.containsMatchIn(it.lowercase()) }) {
+                      return mapOf("status" to "risky")
+                  }
+                  return status(clickNode(node))
+              }
+
+              private fun agentType(index: Int, text: String): Map<String, String> {
+                  val node = items.getOrNull(index) ?: return mapOf("status" to "notfound")
+                  if (!node.refresh() || !node.isEditable) return mapOf("status" to "notfound")
+                  if (node.isPassword) return status(false)
+                  node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                  val args = android.os.Bundle()
+                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                  return status(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+              }
+
+              // chat apps me enter se message ja sakta hai, wahan sirf search box me
+              private fun agentEnter(root: AccessibilityNodeInfo, pkg: String): Map<String, String> {
+                  if (android.os.Build.VERSION.SDK_INT < 30) return status(false)
+                  val box = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                      ?: return mapOf("status" to "notfound")
+                  if (box.isPassword) return status(false)
+                  val chat = listOf(
+                      "whatsapp", "telegram", "messag", "mms", "instagram", "orca", "android.gm",
+                      "facebook", "snapchat", "discord", "securesms"
+                  ).any { pkg.contains(it) }
+                  val about = "${box.viewIdResourceName} ${box.contentDescription} ${box.hintText}".lowercase()
+                  if (chat && !about.contains("search") && !about.contains("खोज")) return mapOf("status" to "risky")
+                  return status(box.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id))
+              }
+
+              // kaam chalte waqt neeche "ROKO" patti
+              private fun showBar() {
+                  hideBar()
+                  val dp = resources.displayMetrics.density
+                  val view = android.widget.TextView(this)
+                  view.text = "VEDANT kaam kar raha hai   ✕ ROKO"
+                  view.textSize = 15f
+                  view.setTextColor(android.graphics.Color.WHITE)
+                  view.setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), (12 * dp).toInt())
+                  val shape = android.graphics.drawable.GradientDrawable()
+                  shape.setColor(0xF0B3261E.toInt())
+                  shape.setCornerRadius(24 * dp)
+                  view.background = shape
+                  view.setOnClickListener {
+                      agentStop = true
+                      view.text = "Rok diya"
+                      view.postDelayed({ hideBar() }, 1500L)
+                  }
+                  val params = android.view.WindowManager.LayoutParams(
+                      android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                      android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                      android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      android.graphics.PixelFormat.TRANSLUCENT
+                  )
+                  params.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                  params.y = (96 * dp).toInt()
+                  try {
+                      (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).addView(view, params)
+                      agentBar = view
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun hideBar() {
+                  val view = agentBar ?: return
+                  agentBar = null
+                  try {
+                      (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).removeView(view)
+                  } catch (e: Exception) {
+                  }
               }
 
               private fun clickNode(node: AccessibilityNodeInfo?): Boolean {
@@ -772,6 +991,21 @@ jobs:
                                   )
                               }
                               "location" -> findLocation(call.argument<Boolean>("ask") ?: false, result)
+                              "agent" -> {
+                                  val service = VedantAccessibilityService.instance
+                                  val action = call.argument<String>("action") ?: ""
+                                  if (service == null) {
+                                      result.success(mapOf("status" to "off"))
+                                  } else {
+                                      // VEDANT samne ho to peeche jaaye, taaki doosre app par kaam ho
+                                      if (action == "start" && VedantWakeService.appVisible) moveTaskToBack(true)
+                                      result.success(service.agent(
+                                          action,
+                                          call.argument<Int>("index") ?: -1,
+                                          call.argument<String>("text") ?: ""
+                                      ))
+                                  }
+                              }
                               "screen" -> {
                                   val service = VedantAccessibilityService.instance
                                   val action = call.argument<String>("action") ?: ""
