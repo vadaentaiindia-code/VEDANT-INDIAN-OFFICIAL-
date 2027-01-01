@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -192,9 +194,21 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   String _bubble = '';
   LiveService? _live; // Gemini Live baatcheet chalu ho to
 
+  bool _hushed = false;
+  bool _musicWas = false; // baat se pehle gaana chal raha tha
+  Timer? _wakeRetry;
+
   /// App ke bahar baat ho to jo yahan dikhta hai wahi patti me bhi.
   @override
   void notifyListeners() {
+    // sunte aur bolte waqt gaana ruke, taaki uske bol "hukm" na ban jayein
+    final talking = orb != OrbState.idle;
+    if (talking != _hushed) {
+      _hushed = talking;
+      QuickCommands.hush(talking).then((was) {
+        if (talking) _musicWas = was;
+      });
+    }
     if (_remote && transcript.isNotEmpty && transcript != _bubble) {
       _bubble = transcript;
       WakeService.show(transcript);
@@ -236,6 +250,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _wakeRetry?.cancel();
     chat.removeListener(_syncVoice);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -491,6 +506,13 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _startWake() async {
+    if (!wakeMode || _bgPaused || orb != OrbState.idle || _wakeActive) return;
+    // gaana bajte waqt mic khula rakha to uske bol hi "hukm" lagenge
+    _wakeRetry?.cancel();
+    if (await QuickCommands.isPlaying()) {
+      _wakeRetry = Timer(const Duration(seconds: 4), _startWake);
+      return;
+    }
     if (!wakeMode || _bgPaused || orb != OrbState.idle || _wakeActive) return;
     _wakeActive = true;
     notifyListeners();
@@ -760,6 +782,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       playing = await QuickCommands.isPlaying();
       if (run != _run) return;
     }
+    // pehle se gaana chal raha tha: mic band karo taaki wo dobara chale
+    if (handsFree && _musicWas) playing = true;
     if (handsFree && !playing) {
       // doosra app khulne wala ho to use khulne do
       await Future.delayed(const Duration(milliseconds: 1200));
