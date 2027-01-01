@@ -215,9 +215,13 @@ class ChatState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// App ke likhe jawab is agent ki boli me: Meera "rahi hoon" bole.
+  String _voiced(String reply) =>
+      SpeakingStyle.of(agent.id).inCharacter(reply);
+
   /// Bina sawaal ke ek aur jawab, jaise "contact nahi mila".
   void addReply(String text) {
-    messages.add(ChatMessage(text, isUser: false));
+    messages.add(ChatMessage(_voiced(text), isUser: false));
     _save();
     notifyListeners();
   }
@@ -236,7 +240,7 @@ class ChatState extends ChangeNotifier {
     final u = userText.trim();
     if (u.isEmpty) return;
     messages.add(ChatMessage(u, isUser: true));
-    messages.add(ChatMessage(replyText, isUser: false));
+    messages.add(ChatMessage(_voiced(replyText), isUser: false));
     _save();
     notifyListeners();
   }
@@ -256,8 +260,11 @@ class ChatState extends ChangeNotifier {
     // "haan" tabhi maanein jab sawaal abhi bhi aakhri message ho
     if (waiting != null &&
         messages.isNotEmpty &&
-        messages.last.text == waiting.reply) {
-      final answer = AgentService.yesNo(t);
+        messages.last.text == _voiced(waiting.reply)) {
+      // keyboard aksar "haan" ko "hai" bana deta hai
+      final answer = const {'hai', 'है'}.contains(t.toLowerCase())
+          ? true
+          : AgentService.yesNo(t);
       if (answer != null) {
         addLocal(t, answer ? 'Theek hai.' : 'Cancel kar diya.');
         if (answer) await _runAction(waiting);
@@ -373,7 +380,10 @@ class ChatState extends ChangeNotifier {
       reply = friendlyError(e);
     }
     if (useTools) plain();
-    messages.add(ChatMessage(reply, isUser: false));
+    // AI ke apne jawab jaise hain waise; phone ke kaam wale jawab agent ki boli me
+    messages.add(ChatMessage(
+        action != null && reply == action!.reply ? _voiced(reply) : reply,
+        isUser: false));
     loading = false;
     _save();
     notifyListeners();
