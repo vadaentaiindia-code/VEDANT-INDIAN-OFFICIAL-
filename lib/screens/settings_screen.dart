@@ -13,6 +13,7 @@ import '../widgets/permissions_card.dart';
 import 'setup_screen.dart';
 import '../widgets/premium_sheet.dart';
 import 'theme_picker_screen.dart';
+import 'voice_guard_screen.dart';
 import 'voice_studio_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -393,6 +394,10 @@ class SettingsScreen extends StatelessWidget {
                       style: sora(size: 14.5, weight: FontWeight.w600)),
                 ),
               )),
+              const SizedBox(height: 10),
+              _navTile(context, Icons.verified_user_outlined,
+                  'Meri awaaz pehchano', 'Background me sirf aapki awaaz se jage',
+                  const VoiceGuardScreen(), a.c1),
               _sec('AWAAZ  ·  ${a.name.toUpperCase()}'),
               _pad(GlassCard(
                 radius: AppRadius.card,
