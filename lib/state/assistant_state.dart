@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/voice_profiles.dart';
+import '../services/agent_loop.dart';
 import '../services/agent_service.dart';
 import '../services/agent_team.dart';
 import '../services/api_key.dart';
@@ -12,6 +13,7 @@ import '../services/clock_service.dart';
 import '../services/command_service.dart';
 import '../services/info_service.dart';
 import '../services/live_service.dart';
+import '../services/mood.dart';
 import '../services/reply_service.dart';
 import '../services/quick_commands.dart';
 import '../services/phone_service.dart';
@@ -40,6 +42,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         });
     AgentTeam.onSwitch = (agent, heard) =>
         summon(agent, heard: heard, listen: false);
+    AgentLoop.onStart = _runTask;
     _load();
   }
 
@@ -195,6 +198,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   LiveService? _live; // Gemini Live baatcheet chalu ho to
 
   bool _hushed = false;
+  String _mood = ''; // is baat ka lehja
   bool _musicWas = false; // baat se pehle gaana chal raha tha
   Timer? _wakeRetry;
 
@@ -244,7 +248,9 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     voice.geminiVoice = v;
-    voice.style = _style.delivery;
+    voice.style = _mood.isEmpty
+        ? _style.delivery
+        : '${_style.delivery}; right now speak $_mood';
     voice.female = _style.female;
   }
 
@@ -742,8 +748,53 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     await stop();
   }
 
+  /// Agentic mode: screen dekh-dekhkar kadam-dar-kadam kaam.
+  Future<void> _runTask(String goal) async {
+    if (_live != null) await stop();
+    if (_wakeActive) {
+      _wakeActive = false;
+      await voice.stopAll();
+    }
+    await voice.init();
+    _cancelled = false;
+    final run = _run;
+    final mark = RoutineService.mark;
+    _screenTask = true; // app peeche jaane par ye kaam mat roko
+    orb = OrbState.thinking;
+    transcript = 'Kaam shuru kar raha hoon...';
+    notifyListeners();
+    final result = await AgentLoop.run(
+      goal,
+      cancelled: () => run != _run || RoutineService.cancelled(mark),
+      onStep: (s) {
+        if (run != _run) return;
+        transcript = s;
+        notifyListeners();
+      },
+    );
+    if (run != _run) return;
+    final said = _style.inCharacter(result);
+    chat.addReply(said);
+    orb = OrbState.speaking;
+    transcript = said;
+    notifyListeners();
+    await _say(said);
+    if (run != _run) return;
+    if (handsFree) {
+      await _carryOn(result);
+      if (run == _run) _screenTask = false;
+      return;
+    }
+    _screenTask = false;
+    await stop();
+  }
+
   /// Kaam chalao; na ho paye to wajah batao, phir zaroorat ho to aage suno.
   Future<void> _perform(dynamic cmd) async {
+    if (cmd is TaskCmd) {
+      await _runTask(cmd.goal);
+      return;
+    }
     final run = _run;
     String? problem;
     _performing = true;
@@ -873,7 +924,7 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
   // inme "haan ya cancel" ya doosre app ki screen chahiye
   static const _notInLive = {
     'call_contact', 'whatsapp_message', 'screen_action', 'tap_button',
-    'cancel_reminder', 'delete_memory', 'reply_message',
+    'cancel_reminder', 'delete_memory', 'reply_message', 'do_task',
   };
   static const _sayNotInLive =
       'Ye kaam Live me nahi hota. User se kaho pehle "live band karo" bole, '
@@ -889,7 +940,8 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
         'Stay in character. Your way of speaking: ${_style.delivery}. '
         '${AgentTeam.roster(chat.agent)} '
         'Your tools give you weather, location, battery and time, so call them for these. '
-        'For phone calls, WhatsApp messages, or reading or tapping the screen, ask the user to say "live band karo" first.\n'
+        'For phone calls, WhatsApp messages, multi-step jobs inside apps, or reading or tapping the screen, ask the user to say "live band karo" first.\n'
+        '${Mood.rule}\n'
         '${_style.promptRules}$mem\n${AgentService.rules()}';
   }
 
@@ -1079,6 +1131,15 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (await _tryCall(t)) return;
+    _mood = Mood.delivery(t);
+    _syncVoice();
+    // "agent mode ..." seedha agent loop
+    final task = AgentLoop.parse(t);
+    if (task != null) {
+      chat.addLocal(t, task.reply);
+      await _runCommand(task);
+      return;
+    }
     // jawab wala message sabse pehle: usme "phir" ya "alarm" jaise shabd ho sakte hain
     final answering = ReplyService.parse(t);
     if (answering != null) {
@@ -1212,6 +1273,10 @@ class AssistantState extends ChangeNotifier with WidgetsBindingObserver {
     _pending = null;
     _wakeActive = false;
     intro = null;
+    if (_mood.isNotEmpty) {
+      _mood = '';
+      _syncVoice();
+    }
     if (_remote) {
       _remote = false;
       WakeService.done();
