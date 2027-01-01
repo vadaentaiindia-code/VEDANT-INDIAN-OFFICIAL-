@@ -3,12 +3,14 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agents.dart';
 import '../models/message.dart';
+import '../services/agent_loop.dart';
 import '../services/agent_service.dart';
 import '../services/agent_team.dart';
 import '../services/clock_service.dart';
 import '../services/error_text.dart';
 import '../services/gemini_service.dart';
 import '../services/info_service.dart';
+import '../services/mood.dart';
 import '../services/social_service.dart';
 import '../services/speaking_style.dart';
 
@@ -201,6 +203,7 @@ class ChatState extends ChangeNotifier {
     return '${agent.prompt}\n${identity(agent)}\n${AgentTeam.roster(agent)}\n'
         '${lens[replyStyle]}\n'
         'Reply in the same language the user used (Hindi, English or Hinglish).\n'
+        '${Mood.rule}\n'
         '${SpeakingStyle.of(agent.id).promptRules}$mem';
   }
 
@@ -272,6 +275,13 @@ class ChatState extends ChangeNotifier {
         addLocal(t, AgentTeam.intro(call.agent, hindi: locale == 'hi_IN'));
       }
       if (call.rest.isNotEmpty) await sendTyped(call.rest);
+      return;
+    }
+
+    final task = AgentLoop.parse(t);
+    if (task != null) {
+      addLocal(t, task.reply);
+      _pendingTyped = task;
       return;
     }
 
