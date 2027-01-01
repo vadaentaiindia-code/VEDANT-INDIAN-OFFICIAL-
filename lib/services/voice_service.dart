@@ -538,6 +538,12 @@ class VoiceService {
   Future<bool> _geminiSpeak(String text, int id) async {
     final bytes = await _geminiBytes(text, id);
     if (bytes == null) return id != _speakId; // roka gaya to nakami nahi
+    // default me ye player doosre app ka gaana hamesha ke liye band kar deta hai
+    try {
+      await _player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+              audioFocus: AndroidAudioFocus.gainTransientMayDuck)));
+    } catch (_) {}
     if (id != _speakId) return true;
     final done = Completer<void>();
     _playDone = done;
