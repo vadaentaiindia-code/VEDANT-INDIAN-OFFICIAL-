@@ -133,6 +133,15 @@ class QuickCommands {
     }
   }
 
+  /// Baat ke waqt gaana rokna. Lautata hai ki pehle kuch baj raha tha ya nahi.
+  static Future<bool> hush(bool on) async {
+    try {
+      return await _ch.invokeMethod<bool>('hush', {'on': on}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> media(String key) async {
     try {
       await _ch.invokeMethod('media', {'key': key});
