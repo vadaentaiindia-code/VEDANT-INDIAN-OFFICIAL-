@@ -22,10 +22,31 @@ class ClockService {
         t.contains('अलार्म') ||
         t.contains('alaram');
 
-    if ((isTimer || isAlarm) && _isCancel(t)) {
-      return ClockCmd(
-          'Alarm ya timer band karna mujhe abhi nahi aata. Clock app me band kar dijiye.',
-          () async {});
+    if (isTimer || isAlarm) {
+      // "alarm snooze karo", "alarm 5 minute snooze"
+      if (isAlarm && RegExp(r'snooze|snooz|स्नूज').hasMatch(t)) {
+        final m = RegExp(r'(\d{1,2})\s*(?:minutes?|mins?|minat|मिनट)').firstMatch(t);
+        return snoozeAlarm(m == null ? null : int.parse(m.group(1)!));
+      }
+      // "alarm mat lagao", "alarm band mat karo"
+      if (RegExp(r'(^|\s)(mat|nahi|nahin|मत|नहीं)\s+(laga|set|लगा|band|bandh|cancel|hata|बंद|बन्द|हटा|कैंसल)')
+              .hasMatch(t) ||
+          RegExp(r'(^|\s)(band|bandh|cancel|hatao|बंद|बन्द|हटाओ|कैंसल)\s+(mat|मत)(?=[\s,.!?।]|$)')
+              .hasMatch(t)) {
+        return ClockCmd('Theek hai, jaisa hai waisa hi rehne diya.', () async {});
+      }
+      if (_isCancel(t)) {
+        // "alarm band kyu hua?" jaisa sawaal hukm nahi; AI jawab dega
+        if (RegExp(r'(^|\s)(kyu|kyun|kyon|kya|kaise|क्यों|क्या|कैसे)(?=[\s,.!?।]|$)')
+            .hasMatch(t)) {
+          return null;
+        }
+        if (isTimer) return stopTimer();
+        // dismiss sirf band karta hai, mitata nahi
+        if (RegExp(r'delete|remove|डिलीट|मिटा').hasMatch(t)) return alarmList();
+        final at = _stopTime(t);
+        return dismissAlarm(hour: at?.$1, minute: at?.$2 ?? 0, pm: at?.$3);
+      }
     }
 
     if (isTimer) return _timer(t);
@@ -34,18 +55,105 @@ class ClockService {
   }
 
   static bool _isCancel(String t) {
-    // "alarm mat lagao"
-    if (RegExp(r'(^|\s)(mat|nahi|nahin|मत|नहीं)\s+(laga|set|लगा)').hasMatch(t)) {
-      return true;
-    }
     // "gas band karne ka alarm lagao" me alarm lagana hi hai
     if (RegExp(r'(^|\s)(lagao|laga|set|लगाओ|लगा)(?=[\s,.!?।]|$)').hasMatch(t)) {
       return false;
     }
     return RegExp(
-            r'(^|\s)(band|bandh|cancel|delete|remove|hatao|hata|stop|बंद|बन्द|हटाओ|हटा|कैंसल)(?=[\s,.!?।]|$)')
+            r'(^|\s)(band|bandh|cancel|delete|remove|hatao|hata|stop|off|mita|बंद|बन्द|हटाओ|हटा|कैंसल|ऑफ|रोको|डिलीट|मिटा)(?=[\s,.!?।]|$)')
         .hasMatch(t);
   }
+
+  /// "7 baje wala", "subah 6:30" se (ghanta, minute, pm). pm pata na ho to null.
+  static (int, int, bool?)? _stopTime(String t) {
+    final m = RegExp(
+                r'(\d{1,2})(?:\s*[:.]\s*(\d{2}))?\s*(?:baje|बजे|am|pm|a\.m|p\.m|wala|wale|वाला|वाले)')
+            .firstMatch(t) ??
+        RegExp(r'(\d{1,2}):(\d{2})').firstMatch(t);
+    if (m == null) return null;
+    var h = int.parse(m.group(1)!);
+    final min = int.parse(m.group(2) ?? '0');
+    if (h > 23 || min > 59) return null;
+
+    bool has(String p) => RegExp(p).hasMatch(t);
+    bool? pm;
+    if (h > 12 || h == 0) {
+      pm = h > 12;
+    } else if (has(r'\bp\.?m\b|shaam|sham|शाम|evening|dopahar|दोपहर|afternoon')) {
+      pm = true;
+    } else if (has(r'\ba\.?m\b|subah|सुबह|morning')) {
+      pm = false;
+    } else if (has(r'raat|रात|night')) {
+      pm = h >= 6 && h != 12;
+    }
+    return (h, min, pm);
+  }
+
+  static Future<void> _clock(String action,
+      [Map<String, dynamic> args = const {}]) async {
+    await AndroidIntent(
+      action: 'android.intent.action.$action',
+      arguments: args,
+    ).launch();
+  }
+
+  /// Time na ho to Clock app khud chunwata hai (ek hi alarm ho to use band karta hai).
+  static ClockCmd dismissAlarm({int? hour, int minute = 0, bool? pm}) {
+    final args = <String, dynamic>{};
+    var which = 'alarm';
+    if (hour != null) {
+      args['android.intent.extra.alarm.SEARCH_MODE'] = 'android.time';
+      args['android.intent.extra.alarm.MINUTES'] = minute;
+      if (pm == null) {
+        args['android.intent.extra.alarm.HOUR'] = hour;
+        which = '$hour:${_two(minute)} wala alarm';
+      } else {
+        // IS_PM ke saath ghanta 12 wali ghadi ka hona chahiye
+        args['android.intent.extra.alarm.HOUR'] =
+            hour % 12 == 0 ? 12 : hour % 12;
+        args['android.intent.extra.alarm.IS_PM'] = pm;
+        final h24 = hour % 12 + (pm ? 12 : 0);
+        which = '${_two(h24)}:${_two(minute)} wala alarm';
+      }
+    }
+    return ClockCmd(
+        'Theek hai, Clock app se $which band karwa raha hoon. Wahan list aaye to chun lijiye.',
+        () async {
+      try {
+        await _clock('DISMISS_ALARM', args);
+      } catch (_) {
+        // phone ki Clock app ye hukm nahi samajhti to list khol do
+        await _clock('SHOW_ALARMS');
+      }
+    });
+  }
+
+  static ClockCmd snoozeAlarm(int? minutes) => ClockCmd(
+          'Theek hai, baj rahe alarm ko snooze karwa raha hoon.', () async {
+        try {
+          await _clock('SNOOZE_ALARM', {
+            if (minutes != null && minutes > 0)
+              'android.intent.extra.alarm.SNOOZE_DURATION': minutes,
+          });
+        } catch (_) {
+          await _clock('SHOW_ALARMS');
+        }
+      });
+
+  static ClockCmd alarmList() => ClockCmd(
+      'Alarm mitana mere bas me nahi hai. List khol raha hoon, wahan se hata dijiye.',
+      () => _clock('SHOW_ALARMS'));
+
+  /// Baj chuka timer band hota hai; chalta hua timer Android bahar se band nahi karne deta.
+  static ClockCmd stopTimer() => ClockCmd(
+          'Timer screen khol raha hoon. Baj raha timer band karwa raha hoon, '
+          'chalta hua ho to wahan stop dabaiye.', () async {
+        try {
+          await _clock('DISMISS_TIMER');
+          await Future.delayed(const Duration(milliseconds: 700));
+        } catch (_) {}
+        await _clock('SHOW_TIMERS');
+      });
 
   /// "yaad dilana" wale vakya ko call/app wale parser na pakdein.
   static bool isReminder(String t) =>
