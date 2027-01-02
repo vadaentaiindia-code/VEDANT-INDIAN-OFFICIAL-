@@ -133,6 +133,14 @@ class AgentService {
             'set_alarm',
             'Set an alarm within the next 24 hours.',
             {'hour': _int('0-23'), 'minute': _int('0-59')}),
+        _tool(
+            'stop_alarm',
+            'Turn off, dismiss or snooze an alarm, or stop a timer. For a reminder use cancel_reminder.',
+            {
+              'what': _enum(['alarm', 'snooze', 'timer']),
+              'hour': _int('0-23, only if the user named the alarm time'),
+              'minute': _int('0-59'),
+            }),
         _tool('set_reminder', 'Remind the user of something on any future date.', {
           'title': _str('What to remind, short'),
           'date': _str('YYYY-MM-DD'),
@@ -364,6 +372,28 @@ class AgentService {
           if (h == null || h < 0 || h > 23 || m < 0 || m > 59) break;
           add(clock, '$h:${m.toString().padLeft(2, '0')} ka alarm',
               ClockService.alarmAt(h, m));
+          break;
+        case 'stop_alarm':
+          final what = s('what');
+          if (what == 'timer') {
+            add(clock, 'timer band karna', ClockService.stopTimer(),
+                'timer screen khol raha hoon');
+          } else if (what == 'snooze') {
+            add(clock, 'alarm snooze karna', ClockService.snoozeAlarm(null),
+                'alarm snooze karwa raha hoon');
+          } else {
+            final h = i('hour'), m = i('minute') ?? 0;
+            final named = h != null && h >= 0 && h <= 23 && m >= 0 && m <= 59;
+            add(
+                clock,
+                'alarm band karna',
+                ClockService.dismissAlarm(
+                    hour: named ? h : null,
+                    minute: named ? m : 0,
+                    // 1-12 me subah/shaam pakka nahi, Clock app khud poochegi
+                    pm: named && (h > 12 || h == 0) ? h > 12 : null),
+                'alarm band karwa raha hoon');
+          }
           break;
         case 'set_reminder':
           final title = s('title');
